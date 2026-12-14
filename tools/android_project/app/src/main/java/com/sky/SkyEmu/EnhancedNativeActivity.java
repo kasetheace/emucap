@@ -43,6 +43,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.FileInputStream;
+import java.util.zip.GZIPOutputStream;
 import java.security.Key;
 import java.util.Locale;
 import java.util.Vector;
@@ -405,13 +407,30 @@ public class EnhancedNativeActivity extends NativeActivity {
         emucapShareButton.setOnClickListener(v -> {
             if (emucapLastTrace == null || !emucapLastTrace.isFile()) return;
             try {
-                Uri uri = FileProvider.getUriForFile(this,
-                        getPackageName() + ".provider", emucapLastTrace);
+                File source = emucapLastTrace;
+                emucapShareButton.setEnabled(false);
+                new Thread(() -> {
+                    File zipped = new File(source.getParentFile(), source.getName()+".gz");
+                    try (FileInputStream in = new FileInputStream(source);
+                         GZIPOutputStream out = new GZIPOutputStream(new FileOutputStream(zipped))) {
+                        byte[] bytes = new byte[65536]; int n;
+                        while ((n=in.read(bytes))!=-1) out.write(bytes,0,n);
+                    } catch (IOException e) {
+                        zipped.delete();
+                        runOnUiThread(() -> { emucapShareButton.setEnabled(true); Toast.makeText(this,"Compression failed",Toast.LENGTH_LONG).show(); }); return;
+                    }
+                    runOnUiThread(() -> {
+                        emucapShareButton.setEnabled(true);
+                        try {
+                        Uri uri = FileProvider.getUriForFile(this, getPackageName()+".provider", zipped);
                 Intent share = new Intent(Intent.ACTION_SEND);
-                share.setType("application/json");
+                share.setType("application/gzip");
                 share.putExtra(Intent.EXTRA_STREAM, uri);
                 share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(share, "Share GBA action trace"));
+                startActivity(Intent.createChooser(share, "Share compressed GBA trace"));
+                        } catch (Exception e) { Toast.makeText(this,"Could not share trace",Toast.LENGTH_LONG).show(); }
+                    });
+                }, "EmuCap-Compress").start();
             } catch (Exception error) {
                 Log.e(TAG, "Trace sharing failed", error);
                 Toast.makeText(this, "Could not share trace", Toast.LENGTH_LONG).show();
