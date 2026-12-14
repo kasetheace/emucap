@@ -49,7 +49,7 @@ a{color:var(--accent)}.section-description{font-size:.88rem;color:var(--muted);m
 <div id="eventDescription" class="section-description"></div>
 <div class="scroller"><table><thead><tr><th>Frame</th><th>PC</th><th>Opcode</th><th>Mode</th></tr></thead><tbody id="sampleBody"></tbody></table></div>
 </section>
-<div class="hint">Limitations: ROM coverage excludes code running in RAM; samples cover only the first instructions after detected button changes; trace buffers can fill up. Capture idle and action runs from comparable game states for more meaningful differences.</div>
+<section class="panel"><h2>Advanced Adventure animation evidence</h2><div class="hint">Candidate USA v0 hooks; verify ROM revision. Cursor matches identify script entries, not necessarily rendered frames.</div><div id="animStatus"></div><div class="scroller"><table><thead><tr><th>Frame</th><th>Buttons</th><th>Hook</th><th>Actor/R0</th><th>Clip</th><th>Cursor</th><th>Caller</th></tr></thead><tbody id="animBody"></tbody></table></div></section><div class="hint">Limitations: ROM coverage excludes code running in RAM; samples cover only the first instructions after detected button changes; trace buffers can fill up. Capture idle and action runs from comparable game states for more meaningful differences.</div>
 </main>
 <script>
 "use strict";
@@ -149,6 +149,10 @@ function render(){
  });
  if(!sel.options.length){const op=document.createElement("option");op.textContent="No button events";sel.appendChild(op);}
  sel.selectedIndex=0;renderSamples();
+ const events=a.animation_events||[];
+ el("animStatus").textContent=fmt(events.length)+" hook events; "+fmt(a.animation_overflow)+" omitted. First 500 shown.";
+ el("animBody").replaceChildren();
+ for(const x of events.slice(0,500))addCells(el("animBody"),[x.frame,keyMask(x.keyinput),x.pc,x.actor,x.pc==="0x0810e9c0"?x.clip:"—",x.cursor,x.lr]);
 }
 function renderPcs(){
  el("pcBody").replaceChildren();

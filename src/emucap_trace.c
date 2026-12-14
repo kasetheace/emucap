@@ -16,10 +16,11 @@
 #include <sched.h>
 
 #define TRACE_PC_CAP 65536u
-#define TRACE_SAMPLE_CAP 32768u
-#define TRACE_CHANGE_CAP 16384u
-#define TRACE_BUTTON_CAP 256u
-#define TRACE_FRAME_CAP 1200u
+#define TRACE_SAMPLE_CAP 262144u
+#define TRACE_CHANGE_CAP 262144u
+#define TRACE_BUTTON_CAP 32768u
+#define TRACE_FRAME_CAP 0u /* no automatic frame stop */
+#define TRACE_ANIM_CAP 262144u
 #define TRACE_SAMPLE_PER_PRESS 4096u
 
 typedef struct {
@@ -50,6 +51,9 @@ typedef struct {
     uint16_t keyinput;
 } TraceButtons;
 
+typedef struct { uint32_t frame, pc, lr, r[4], cursor; uint16_t keys, countdown; uint8_t clip, rate; } TraceAnim;
+static TraceAnim anim[TRACE_ANIM_CAP];
+static uint32_t anim_count, anim_overflow;
 static atomic_bool recording = ATOMIC_VAR_INIT(false);
 static atomic_uint in_callback = ATOMIC_VAR_INIT(0);
 static TracePc pc_hits[TRACE_PC_CAP];
@@ -108,9 +112,23 @@ void emucap_trace_on_keys(uint16_t active_low_keyinput) {
     trace_leave();
 }
 
-void emucap_trace_on_instruction(uint32_t address, uint32_t opcode, uint8_t thumb) {
+void emucap_trace_on_instruction(uint32_t address, uint32_t opcode, uint8_t thumb, const uint32_t *regs, const uint8_t *ewram, const uint8_t *iwram) {
     if (!trace_enter()) return;
     instructions_seen++;
+    if (address==0x0810e9c0u || address==0x080f0434u || address==0x0810ebc8u || address==0x08115a98u || address==0x08115a9cu) {
+        if(anim_count<TRACE_ANIM_CAP) {
+            TraceAnim *a=&anim[anim_count++]; memset(a,0,sizeof(*a));
+            a->frame=frame_count; a->pc=address; a->lr=regs[14]; a->keys=last_keys;
+            memcpy(a->r,regs,sizeof(a->r));
+            uint32_t p=regs[0]; const uint8_t *m=NULL;
+            if(p>=0x02000000u && p<=0x02040000u-32u) m=ewram+(p-0x02000000u);
+            if(p>=0x03000000u && p<=0x03008000u-32u) m=iwram+(p-0x03000000u);
+            if(m && address==0x0810e9c0u) {
+                a->cursor=(uint32_t)m[14]|((uint32_t)m[15]<<8)|((uint32_t)m[16]<<16)|((uint32_t)m[17]<<24);
+                a->countdown=m[22]|((uint16_t)m[23]<<8); a->clip=m[26]; a->rate=m[28];
+            }
+        } else anim_overflow++;
+    }
 
     if (remaining_sample) {
         if (sample_count < TRACE_SAMPLE_CAP) {
@@ -198,8 +216,7 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
         trace_diff_ram(iwram, previous_iwram, sizeof(previous_iwram), 0x03000000u);
     }
     frame_count++;
-    if (frame_count >= TRACE_FRAME_CAP)
-        atomic_store_explicit(&recording, false, memory_order_release);
+    
     trace_leave();
 }
 
@@ -211,7 +228,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject
     memset(pc_hits, 0, sizeof(pc_hits));
     frame_count = pc_count = sample_count = change_count = button_count = 0;
     pc_overflow = change_overflow = button_overflow = 0;
-    instructions_seen = 0;
+    instructions_seen = 0; anim_count = anim_overflow = 0;
     rom_fingerprint = 0;
     rom_bytes = 0;
     rom_hashed = false;
@@ -252,6 +269,11 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
         fprintf(fp, "    {\"event\":%u,\"frame\":%u,\"keyinput\":\"0x%03x\"}%s\n",
                 i + 1, buttons[i].frame, buttons[i].keyinput,
                 i + 1 < button_count ? "," : "");
+    fprintf(fp, "  ],\n  \"animation_overflow\": %u,\n  \"animation_events\": [\n",anim_overflow);
+    for(uint32_t i=0;i<anim_count;i++) {
+        TraceAnim *a=&anim[i];
+        fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"lr\":\"0x%08x\",\"actor\":\"0x%08x\",\"r1\":\"0x%08x\",\"r2\":\"0x%08x\",\"r3\":\"0x%08x\",\"cursor\":\"0x%08x\",\"clip\":%u,\"rate\":%u,\"countdown\":%u,\"keyinput\":%u}%s\n",a->frame,a->pc,a->lr,a->r[0],a->r[1],a->r[2],a->r[3],a->cursor,a->clip,a->rate,a->countdown,a->keys,i+1<anim_count?",":"");
+    }
     fprintf(fp, "  ],\n  \"instruction_samples\": [\n");
     for (uint32_t i = 0; i < sample_count; ++i)
         fprintf(fp, "    {\"frame\":%u,\"button_event\":%u,\"pc\":\"0x%08x\",\"opcode\":\"0x%08x\",\"thumb\":%s}%s\n",

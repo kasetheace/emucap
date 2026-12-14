@@ -3810,7 +3810,7 @@ void gba_tick(sb_emu_state_t* emu, gba_t* gba,gba_scratch_t *scratch){
         const bool thumb = (gba->cpu.registers[CPSR] & (1u << 5)) != 0;
         /* SkyEmu stores the currently executing address in PC before its\n           instruction handler increments it; no architectural PC bias here. */
         const uint32_t pc = gba->cpu.registers[PC];
-        emucap_trace_on_instruction(pc, gba->cpu.prefetch_opcode[0], thumb);
+        emucap_trace_on_instruction(pc, gba->cpu.prefetch_opcode[0], thumb, gba->cpu.registers, gba->mem.wram0, gba->mem.wram1);
       }
 #endif
       arm7_exec_instruction(&gba->cpu);
