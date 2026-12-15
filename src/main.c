@@ -2839,6 +2839,38 @@ static void emucap_load_profile(int profile){
 static int emucap_script_state=0,emucap_script_step=0,emucap_script_elapsed=0;
 static double emucap_script_start_time=0;
 static bool emucap_research_open=false;
+static se_save_state_t *emucap_checkpoint=NULL;
+static uint64_t emucap_checkpoint_rom=0;
+static int emucap_batch=0; /* profile 1..6; 0 means inactive */
+static bool emucap_batch_wait=false;
+static double emucap_batch_wait_since=0;
+static const char *emucap_batch_notice="";
+void se_capture_state(se_core_state_t*,se_save_state_t*);
+static bool emucap_checkpoint_valid(){
+  return emucap_checkpoint && emucap_checkpoint->valid && emu_state.rom_loaded &&
+    emu_state.system==SYSTEM_GBA && emucap_checkpoint_rom==emu_state.game_checksum &&
+    !(gui_state.settings.hardcore_mode&&gui_state.ra_logged_in);
+}
+static void emucap_save_checkpoint(){
+  if(!emu_state.rom_loaded||emu_state.system!=SYSTEM_GBA||(gui_state.settings.hardcore_mode&&gui_state.ra_logged_in))return;
+  if(!emucap_checkpoint)emucap_checkpoint=malloc(sizeof(*emucap_checkpoint));
+  if(!emucap_checkpoint){emucap_batch_notice="Checkpoint allocation failed";return;}
+  emu_state.run_mode=SB_MODE_PAUSE;
+  se_capture_state(&core,emucap_checkpoint);
+  emucap_checkpoint_rom=emu_state.game_checksum;
+  emucap_batch_notice="Checkpoint ready (this session only)";
+}
+static bool emucap_restore_checkpoint(){
+  if(!emucap_checkpoint_valid())return false;
+  /* Restore without se_restore_state's extra emulated frame. */
+  core=emucap_checkpoint->state;
+#ifdef ENABLE_RETRO_ACHIEVEMENTS
+  retro_achievements_restore_state(emucap_checkpoint->state.rc_buffer);
+#endif
+  emu_state.run_mode=SB_MODE_PAUSE;
+  return true;
+}
+
 static const int emucap_keys[10]={SE_KEY_A,SE_KEY_B,SE_KEY_SELECT,SE_KEY_START,SE_KEY_RIGHT,SE_KEY_LEFT,SE_KEY_UP,SE_KEY_DOWN,SE_KEY_R,SE_KEY_L};
 static void emucap_script_begin(){
   if(emucap_script_state || (emucap_trace_ui_status&3) || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)return;
@@ -2847,7 +2879,7 @@ static void emucap_script_begin(){
   emucap_script_state=1;
   emucap_script_start_time=se_time();
   emu_state.run_mode=SB_MODE_PAUSE;
-  emucap_android_trace_action(0);
+  emucap_android_trace_action(emucap_batch?100+emucap_batch:0);
 }
 static void emucap_script_stop(){
   emu_state.run_mode=SB_MODE_PAUSE;
@@ -2886,6 +2918,7 @@ static void se_emulate_single_frame(){
       if(++emucap_script_elapsed>=emucap_steps[emucap_script_step].frames){
         emucap_script_elapsed=0;
         if(++emucap_script_step>=emucap_step_count){
+          if(emucap_batch){emucap_batch_wait=true;emucap_batch_wait_since=se_time();}
           emucap_script_stop();
         }
       }
@@ -5552,12 +5585,31 @@ void se_update_auto_save_state(){
 }
 void se_update_frame() {
 #ifdef SE_PLATFORM_ANDROID
+  if(emucap_batch){
+    if(!emucap_checkpoint_valid()){
+      emucap_batch=0;emucap_batch_wait=false;emucap_script_stop();emucap_batch_notice="Batch aborted: checkpoint unavailable";
+    }else if(emucap_batch_wait){
+      emu_state.run_mode=SB_MODE_PAUSE;
+      if(!(emucap_trace_ui_status&3)){
+        if((emucap_trace_ui_status&8)==0){
+          emucap_batch=0;emucap_batch_wait=false;emucap_restore_checkpoint();emucap_batch_notice="Batch stopped: export failed";
+        }else if(emucap_batch==6){
+          emucap_batch=0;emucap_batch_wait=false;emucap_restore_checkpoint();emucap_batch_notice="Batch complete: six recordings saved";
+        }else{
+          emucap_batch++;emucap_batch_wait=false;emucap_restore_checkpoint();emucap_load_profile(emucap_batch);emucap_script_begin();
+        }
+      }else if(se_time()-emucap_batch_wait_since>300){
+        emucap_batch=0;emucap_batch_wait=false;emucap_batch_notice="Batch stopped: export timeout";
+      }
+    }
+  }
+
   if(emucap_script_state==1){
     if((emucap_trace_ui_status&3)==1)emucap_script_state=2;
-    else {emu_state.run_mode=SB_MODE_PAUSE;if(se_time()-emucap_script_start_time>5.0)emucap_script_state=0;}
+    else {emu_state.run_mode=SB_MODE_PAUSE;if(se_time()-emucap_script_start_time>5.0){emucap_script_state=0;emucap_batch=0;emucap_batch_wait=false;emucap_batch_notice="Recorder start timed out";}}
   }
   if(emucap_script_state==2){
-    if((emucap_trace_ui_status&3)!=1 || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)emucap_script_stop();
+    if((emucap_trace_ui_status&3)!=1 || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA){emucap_batch=0;emucap_batch_wait=false;emucap_script_stop();}
     else{emu_state.run_mode=SB_MODE_RUN;emu_state.step_frames=1;}
   }
 #endif
@@ -5577,13 +5629,20 @@ void se_update_frame() {
   }
   static unsigned frames_since_last_save = 0; 
   frames_since_last_save++;
-  if(frames_since_last_save>10){
+  if(frames_since_last_save>10
+#ifdef SE_PLATFORM_ANDROID
+    && !emucap_batch && !emucap_script_state
+#endif
+  ){
     bool saved = se_sync_save_to_disk();
     if(saved){
       frames_since_last_save=0;
       se_emscripten_flush_fs();
     }
   }
+#ifdef SE_PLATFORM_ANDROID
+  if(!emucap_batch && !emucap_script_state)
+#endif
   se_update_auto_save_state();
 
   emu_state.screen_ghosting_strength = gui_state.settings.ghosting;
@@ -7582,11 +7641,11 @@ static void frame(void) {
     float other_w=(available-gap*3-trace_w)/3.0f;
     bool saving=(emucap_trace_ui_status&2)!=0;
     bool recording=(emucap_trace_ui_status&1)!=0;
-    if(saving || (!recording && (!emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)))se_push_disabled();
+    if(emucap_batch || saving || (!recording && (!emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)))se_push_disabled();
     if(recording)igPushStyleColorVec4(ImGuiCol_Button,(ImVec4){0.75f,0.14f,0.18f,1.0f});
     if(se_button(saving?"Saving...":recording?"Stop & save":"Record",(ImVec2){trace_w,40}))emucap_android_trace_action(0);
     if(recording)igPopStyleColor(1);
-    if(saving || (!recording && (!emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)))se_pop_disabled();
+    if(emucap_batch || saving || (!recording && (!emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)))se_pop_disabled();
     igSameLine(0,gap);
     if(se_button("Analyze",(ImVec2){other_w,40}))emucap_android_trace_action(1);
     igSameLine(0,gap);
@@ -7598,8 +7657,26 @@ static void frame(void) {
     if(emucap_research_open)igOpenPopup("EmuCap Research",ImGuiPopupFlags_None);
     if(igBeginPopup("EmuCap Research",ImGuiWindowFlags_None)){
       se_text("Research tools");
+      if(emucap_batch){
+        se_text("Batch %d / 6%s",emucap_batch,emucap_batch_wait?" (exporting)":"");
+        if(se_button("Cancel batch",(ImVec2){220,42})){
+          emucap_batch=0;emucap_batch_wait=false;emucap_script_stop();emucap_batch_notice="Batch canceled";
+        }
+      }
+      if(emucap_batch_notice[0])se_text("%s",emucap_batch_notice);
+      bool checkpoint_busy=emucap_batch||emucap_script_state||(emucap_trace_ui_status&3)||!emu_state.rom_loaded||emu_state.system!=SYSTEM_GBA;
+      if(checkpoint_busy)se_push_disabled();
+      if(se_button("Save checkpoint",(ImVec2){220,36}))emucap_save_checkpoint();
+      if(!emucap_checkpoint_valid())se_push_disabled();
+      if(se_button("Restore checkpoint",(ImVec2){220,36}))emucap_restore_checkpoint();
+      if(se_button("Run all six tests",(ImVec2){220,42})){
+        emucap_restore_checkpoint();emucap_batch=1;emucap_batch_wait=false;emucap_load_profile(1);emucap_script_begin();
+        emucap_research_open=false;igCloseCurrentPopup();
+      }
+      if(!emucap_checkpoint_valid())se_pop_disabled();
+      if(checkpoint_busy)se_pop_disabled();
       bool ready=emu_state.rom_loaded && emu_state.system==SYSTEM_GBA;
-      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
+      if(!ready || emucap_batch || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
       if(!emucap_step_count)emucap_load_profile(0);
       if(igBeginCombo("Profile",emucap_profile,ImGuiComboFlags_None)){
         const char *names[]={"Input sweep","Idle","Movement","Jump and aerial input","Repeated B","R hold and release","L + R","Title unlock (unverified)"};
@@ -7628,7 +7705,7 @@ static void frame(void) {
       if(total>1800)se_push_disabled();
       if(se_button("Run input test",(ImVec2){220,42})){emucap_script_begin();emucap_research_open=false;igCloseCurrentPopup();}
       if(total>1800)se_pop_disabled();
-      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
+      if(!ready || emucap_batch || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
       if(emucap_script_state){
         se_text("Test step %d / %d",emucap_script_step+1,(int)(emucap_step_count));
         if(se_button("Cancel test",(ImVec2){220,42}))emucap_script_stop();
@@ -7643,14 +7720,14 @@ static void frame(void) {
         se_text("Pressed %04X  Released %04X",w[0x3f6c]|w[0x3f6d]<<8,w[0x3b5c]|w[0x3b5d]<<8);
         se_text("Pressed copy %04X",w[0x3128]|w[0x3129]<<8);
       }
-      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
+      if(!ready || emucap_batch || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
       if(se_button("Unlock USA extras/items",(ImVec2){220,42})){emu_state.run_mode=SB_MODE_PAUSE;emucap_unlock_confirm=true;}
       if(emucap_unlock_confirm){
         se_text("Use at initialized mode menu. May change game save.");
         if(se_button("Back up + apply",(ImVec2){220,36})){emucap_unlock_extras();emucap_unlock_confirm=false;}
         if(se_button("Cancel unlock",(ImVec2){220,36}))emucap_unlock_confirm=false;
       }
-      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
+      if(!ready || emucap_batch || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
       if(emucap_unlock_notice[0])se_text("%s",emucap_unlock_notice);
       if(se_button("Export folder",(ImVec2){220,42}))emucap_android_trace_action(3);
       if(se_button("Controller options",(ImVec2){220,42}))emucap_android_trace_action(4);

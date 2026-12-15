@@ -74,9 +74,15 @@ public class EnhancedNativeActivity extends NativeActivity {
     private volatile boolean emucapRecording;
     private volatile boolean emucapSaving;
     private volatile boolean emucapHasExport;
-    public int emucapTraceStatus(){return (emucapRecording?1:0)|(emucapSaving?2:0)|(emucapHasExport?4:0);}
+    private volatile boolean emucapExportOK=false;
+    private String emucapTestLabel="Manual";
+    public int emucapTraceStatus(){return (emucapRecording?1:0)|(emucapSaving?2:0)|(emucapHasExport?4:0)|(emucapExportOK?8:0);}
     public void emucapTraceAction(int action){runOnUiThread(()->{
-        if(action==0 && emucapRecordButton!=null && emucapRecordButton.isEnabled())emucapRecordButton.performClick();
+        if(action>=101 && action<=106 && !emucapRecording && !emucapSaving && emucapRecordButton!=null){
+            String[] labels={"Idle","Movement","Jump","Combo","Energy","Special"};
+            emucapTestLabel=labels[action-101];emucapRecordButton.performClick();
+        }
+        else if(action==0 && emucapRecordButton!=null && emucapRecordButton.isEnabled())emucapRecordButton.performClick();
         else if(action==1 && emucapAnalyzeButton!=null)emucapAnalyzeButton.performClick();
         else if(action==2 && emucapHasExport && emucapShareButton!=null)emucapShareButton.performClick();
         else if(action==3)emucapChooseFolder();
@@ -475,6 +481,7 @@ public class EnhancedNativeActivity extends NativeActivity {
 
         emucapRecordButton.setOnClickListener(v -> {
             if (!emucapRecording) {
+                emucapExportOK=false;
                 if (emucapStartTrace(getFilesDir().getAbsolutePath())) {
                     emucapRecording = true;
                     emucapRecordButton.setText("■ Save trace");
@@ -492,7 +499,7 @@ public class EnhancedNativeActivity extends NativeActivity {
                 Toast.makeText(this,"Could not create trace folder",Toast.LENGTH_LONG).show();return;
             }
             String stamp=new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS",Locale.US).format(new Date());
-            final File output=new File(traceDir,"EmuCap-GBA-"+stamp+".json");
+            final File output=new File(traceDir,"EmuCap-GBA-"+emucapTestLabel+"-"+stamp+".json");
             emucapSaving=true;
             emucapRecordButton.setEnabled(false);
             emucapRecordButton.setText("Saving...");
@@ -505,6 +512,7 @@ public class EnhancedNativeActivity extends NativeActivity {
                 }
                 final File ready=packed;final Uri publicUri=published;final String notice=warning;
                 runOnUiThread(()->{
+                    emucapExportOK=success && ready!=null;emucapTestLabel="Manual";
                     emucapRecording=false;emucapSaving=false;emucapRecordButton.setEnabled(true);emucapRecordButton.setText("● Trace");
                     if(success){
                         emucapLastTrace=output;emucapLastExport=ready;emucapLastPublic=publicUri;emucapHasExport=true;
