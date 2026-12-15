@@ -68,6 +68,15 @@ typedef struct {
 typedef struct { uint32_t frame, pc, lr, r[4], cursor; uint16_t keys, countdown; uint8_t clip, rate; } TraceAnim;
 static TraceAnim anim[TRACE_ANIM_CAP];
 static uint32_t anim_count, anim_overflow;
+/* Actor_UpdateSprite receives the gameplay actor in R0 according to the
+ * recovered Actor_Update call path. This is not the animation VM record.
+ * Restrict this game-specific hook to the expected cartridge header. */
+#define TRACE_ACTOR_SIZE 238u
+#define TRACE_ACTOR_CAP 65536u
+typedef struct { uint32_t frame, base, caller; uint8_t bytes[TRACE_ACTOR_SIZE]; } TraceActor;
+static TraceActor actor_snap[TRACE_ACTOR_CAP];
+static uint32_t actor_count, actor_overflow;
+static bool aa_header_candidate;
 #define TRACE_WRITE_CAP 1048576u
 typedef struct { uint32_t frame, pc, opcode, address, before, after; uint8_t width, thumb; } TraceWrite;
 static TraceWrite writes[TRACE_WRITE_CAP];
@@ -151,9 +160,26 @@ void emucap_trace_on_keys(uint16_t active_low_keyinput) {
     trace_leave();
 }
 
+static void capture_actor(uint32_t base, uint32_t caller, const uint8_t *ewram, const uint8_t *iwram) {
+    if(base & 3u) return;
+    const uint8_t *p=NULL;
+    if(base>=0x02000000u && base<=0x02040000u-TRACE_ACTOR_SIZE) p=ewram+(base-0x02000000u);
+    else if(base>=0x03000000u && base<=0x03008000u-TRACE_ACTOR_SIZE) p=iwram+(base-0x03000000u);
+    if(!p) return;
+    /* Require a plausible state routine in cartridge code. Avoid treating
+       arbitrary R0 memory as an actor if a hook interpretation is wrong. */
+    uint32_t update=(uint32_t)p[0x10]|((uint32_t)p[0x11]<<8)|((uint32_t)p[0x12]<<16)|((uint32_t)p[0x13]<<24);
+    if(update<0x08000000u || update>=0x09000000u) return;
+    if(actor_count>=TRACE_ACTOR_CAP) { actor_overflow++; return; }
+    TraceActor *s=&actor_snap[actor_count++];
+    s->frame=frame_count; s->base=base; s->caller=caller;
+    memcpy(s->bytes,p,TRACE_ACTOR_SIZE);
+}
 void emucap_trace_on_instruction(uint32_t address, uint32_t opcode, uint8_t thumb, const uint32_t *regs, const uint8_t *ewram, const uint8_t *iwram) {
     if (!trace_enter()) return;
     instructions_seen++;
+    if(aa_header_candidate && thumb && address==0x080050b4u)
+        capture_actor(regs[0],regs[14],ewram,iwram);
     if (address==0x0810e9c0u || address==0x080f0434u || address==0x0810ebc8u || address==0x08115a98u || address==0x08115a9cu) {
         if(anim_count<TRACE_ANIM_CAP) {
             TraceAnim *a=&anim[anim_count++]; memset(a,0,sizeof(*a));
@@ -234,6 +260,8 @@ static void trace_diff_ram(const uint8_t *curr, uint8_t *prev,
 void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
                            const uint8_t *ewram, const uint8_t *iwram, const uint8_t *obj_vram, const uint8_t *oam, const uint8_t *obj_palette, uint16_t dispcnt) {
     if (!trace_enter()) return;
+    aa_header_candidate=rom && rom_size==0x01000000u &&
+        memcmp(rom+0xacu,"BDVE",4)==0 && rom[0xbcu]==0;
     /* ROM identification is computed once per trace and never copies ROM data.
        FNV-1a is a comparison fingerprint, not a security digest. */
     if (!rom_hashed && rom && rom_size > 0 && rom_size <= 32u * 1024u * 1024u) {
@@ -292,6 +320,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject
     last_keys = 0x03ffu;
     have_ram_baseline = false;
     write_count=0; write_overflow=0;
+    actor_count=actor_overflow=0; aa_header_candidate=false;
     have_vram=false; active_vram_index=UINT32_MAX;
     vram_count=oam_count=vram_overflow=oam_overflow=0;
     atomic_store_explicit(&recording, true, memory_order_release);
@@ -318,6 +347,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
             frame_count, (unsigned long long)instructions_seen);
     fprintf(fp, "  \"pc_overflow\": %u,\n  \"ram_change_overflow\": %u,\n  \"button_overflow\": %u,\n",
             pc_overflow, change_overflow, button_overflow);
+    fprintf(fp,"  \"actor_capture_note\":\"Candidate BDVE v0 header; snapshots at Actor_UpdateSprite entry after movement/collision. Player role inferred only from prior story-mode address; exact revision and hook require validation.\",\n");
     fprintf(fp, "  \"keyinput_note\": \"GBA key register, active low; 0 means pressed\",\n");
     fprintf(fp, "  \"ram_note\": \"Changes are frame-to-frame samples, max 32 bytes per RAM region per frame\",\n");
     fprintf(fp, "  \"pc_note\": \"Canonical ROM bus addresses; executed code outside ROM omitted from pc_coverage\",\n");
@@ -353,6 +383,13 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
                 changes[i].frame, changes[i].address,
                 changes[i].before, changes[i].after,
                 i + 1 < change_count ? "," : "");
+    fprintf(fp,"  ],\n  \"actor_overflow\":%u,\n  \"actor_snapshots\":[\n",actor_overflow);
+    for(uint32_t i=0;i<actor_count;i++) {
+        TraceActor *s=&actor_snap[i];
+        fprintf(fp,"    {\"frame\":%u,\"base\":\"0x%08x\",\"caller_return\":\"0x%08x\",\"hook_pc\":\"0x080050b4\",\"role\":\"%s\",\"hex\":\"",s->frame,s->base,s->caller,s->base==0x020205a0u?"player":"unknown");
+        write_hex(fp,s->bytes,TRACE_ACTOR_SIZE);
+        fprintf(fp,"\"}%s\n",i+1<actor_count?",":"");
+    }
     fprintf(fp,"  ],\n  \"write_overflow\":%llu,\n  \"memory_writes\":[\n",(unsigned long long)write_overflow);
     for(uint32_t i=0;i<write_count;i++){
         TraceWrite *w=&writes[i];
