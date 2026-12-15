@@ -15,6 +15,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.provider.DocumentsContract;
+import android.content.ContentResolver;
+import java.text.SimpleDateFormat;
+import java.util.Date;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.util.Log;
@@ -109,6 +113,55 @@ public class EnhancedNativeActivity extends NativeActivity {
     }
     @Override protected void onDestroy(){if(emucapInputManager!=null)emucapInputManager.unregisterInputDeviceListener(emucapDevices);super.onDestroy();}
     private File emucapLastTrace;
+    private File emucapLastExport;
+    private Uri emucapLastPublic;
+    private static final int EMUCAP_FOLDER_REQUEST=812;
+    private static final String EXPORT_TREE="traceExportTree";
+    private File emucapTraceDir(){
+        File root=getExternalFilesDir(null);
+        return new File(root==null?getFilesDir():root,"emucap-traces");
+    }
+    private void emucapChooseFolder(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        startActivityForResult(i,EMUCAP_FOLDER_REQUEST);
+    }
+    private Uri emucapPublish(File file) throws IOException {
+        String chosen=getPreferences(MODE_PRIVATE).getString(EXPORT_TREE,null);
+        if(chosen==null)return null;
+        Uri tree=Uri.parse(chosen);
+        Uri dir=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
+        ContentResolver resolver=getContentResolver();
+        Uri dest=DocumentsContract.createDocument(resolver,dir,"application/gzip",file.getName());
+        if(dest==null)throw new IOException("Cannot create export");
+        try(InputStream in=new FileInputStream(file);OutputStream out=resolver.openOutputStream(dest,"w")){
+            if(out==null)throw new IOException("Cannot open export");
+            byte[] buf=new byte[65536];int n;
+            while((n=in.read(buf))!=-1)out.write(buf,0,n);
+        }catch(Exception e){try{DocumentsContract.deleteDocument(resolver,dest);}catch(Exception ignored){}throw new IOException(e);}
+        return dest;
+    }
+    private File emucapCompress(File source) throws IOException {
+        File dest=new File(source.getParentFile(),source.getName()+".gz");
+        File temp=new File(dest.getPath()+".part");
+        try(InputStream in=new FileInputStream(source);GZIPOutputStream out=new GZIPOutputStream(new FileOutputStream(temp))){
+            byte[] buf=new byte[65536];int n;
+            while((n=in.read(buf))!=-1)out.write(buf,0,n);
+        }catch(IOException e){temp.delete();throw e;}
+        if(!temp.renameTo(dest)){temp.delete();throw new IOException("Cannot finalize gzip");}
+        return dest;
+    }
+    private void emucapRestoreLatest(){
+        File[] files=emucapTraceDir().listFiles((dir,name)->name.endsWith(".json.gz"));
+        if(files==null)return;
+        for(File f:files)if(emucapLastExport==null||f.lastModified()>emucapLastExport.lastModified())emucapLastExport=f;
+        if(emucapLastExport!=null){
+            File raw=new File(emucapLastExport.getPath().substring(0,emucapLastExport.getPath().length()-3));
+            if(raw.isFile())emucapLastTrace=raw;
+            emucapShareButton.setVisibility(View.VISIBLE);
+        }
+    }
+
 
     static {
         System.loadLibrary("SkyEmu");
@@ -423,33 +476,31 @@ public class EnhancedNativeActivity extends NativeActivity {
                 return;
             }
 
-            File rootDir = getExternalFilesDir(null);
-            if (rootDir == null) rootDir = getFilesDir();
-            File traceDir = new File(rootDir, "emucap-traces");
-            if (!traceDir.exists() && !traceDir.mkdirs()) {
-                Toast.makeText(this, "Could not create trace folder", Toast.LENGTH_LONG).show();
-                return;
+            File traceDir=emucapTraceDir();
+            if(!traceDir.isDirectory()&&!traceDir.mkdirs()){
+                Toast.makeText(this,"Could not create trace folder",Toast.LENGTH_LONG).show();return;
             }
-            final File output = new File(traceDir,
-                    "gba-trace-" + System.currentTimeMillis() + ".json");
+            String stamp=new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS",Locale.US).format(new Date());
+            final File output=new File(traceDir,"EmuCap-GBA-"+stamp+".json");
             emucapRecordButton.setEnabled(false);
-            new Thread(() -> {
-                final boolean success = emucapStopTrace(output.getAbsolutePath());
-                runOnUiThread(() -> {
-                    emucapRecording = false;
-                    emucapRecordButton.setEnabled(true);
-                    emucapRecordButton.setText("● Trace");
-                    if (success) {
-                        emucapLastTrace = output;
+            emucapRecordButton.setText("Saving...");
+            new Thread(()->{
+                boolean success=emucapStopTrace(output.getAbsolutePath());
+                File packed=null;Uri published=null;String warning=null;
+                if(success){
+                    try{packed=emucapCompress(output);}catch(IOException e){warning="Compression failed; raw trace retained.";}
+                    if(packed!=null)try{published=emucapPublish(packed);}catch(Exception e){warning="Folder unavailable; private export retained.";}
+                }
+                final File ready=packed;final Uri publicUri=published;final String notice=warning;
+                runOnUiThread(()->{
+                    emucapRecording=false;emucapRecordButton.setEnabled(true);emucapRecordButton.setText("● Trace");
+                    if(success){
+                        emucapLastTrace=output;emucapLastExport=ready;emucapLastPublic=publicUri;
                         emucapShareButton.setVisibility(View.VISIBLE);
-                        emucapAnalyzeButton.setVisibility(View.VISIBLE);
-                        Toast.makeText(this, "Trace saved; tap Share to export the JSON",
-                                Toast.LENGTH_LONG).show();
-                    } else {
-                        Toast.makeText(this, "Could not save trace", Toast.LENGTH_LONG).show();
-                    }
+                        Toast.makeText(this,notice!=null?notice:publicUri!=null?"Saved in your EmuCap folder":"Saved privately. Choose export folder to save in Documents/EmuCap.",Toast.LENGTH_LONG).show();
+                    }else Toast.makeText(this,"Could not save trace",Toast.LENGTH_LONG).show();
                 });
-            }, "EmuCap-Trace-Writer").start();
+            },"EmuCap-Export").start();
         });
 
         emucapAnalyzeButton.setOnClickListener(v -> {
@@ -459,38 +510,24 @@ public class EnhancedNativeActivity extends NativeActivity {
             startActivity(analysis);
         });
 
-        emucapShareButton.setOnClickListener(v -> {
-            if (emucapLastTrace == null || !emucapLastTrace.isFile()) return;
-            try {
-                File source = emucapLastTrace;
-                emucapShareButton.setEnabled(false);
-                new Thread(() -> {
-                    File zipped = new File(source.getParentFile(), source.getName()+".gz");
-                    try (FileInputStream in = new FileInputStream(source);
-                         GZIPOutputStream out = new GZIPOutputStream(new FileOutputStream(zipped))) {
-                        byte[] bytes = new byte[65536]; int n;
-                        while ((n=in.read(bytes))!=-1) out.write(bytes,0,n);
-                    } catch (IOException e) {
-                        zipped.delete();
-                        runOnUiThread(() -> { emucapShareButton.setEnabled(true); Toast.makeText(this,"Compression failed",Toast.LENGTH_LONG).show(); }); return;
-                    }
-                    runOnUiThread(() -> {
-                        emucapShareButton.setEnabled(true);
-                        try {
-                        Uri uri = FileProvider.getUriForFile(this, getPackageName()+".provider", zipped);
-                Intent share = new Intent(Intent.ACTION_SEND);
-                share.setType("application/gzip");
-                share.putExtra(Intent.EXTRA_STREAM, uri);
-                share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                startActivity(Intent.createChooser(share, "Share compressed GBA trace"));
-                        } catch (Exception e) { Toast.makeText(this,"Could not share trace",Toast.LENGTH_LONG).show(); }
-                    });
-                }, "EmuCap-Compress").start();
-            } catch (Exception error) {
-                Log.e(TAG, "Trace sharing failed", error);
-                Toast.makeText(this, "Could not share trace", Toast.LENGTH_LONG).show();
-            }
+        emucapShareButton.setOnClickListener(v->{
+            File file=emucapLastExport!=null?emucapLastExport:emucapLastTrace;
+            if(file==null||!file.isFile())return;
+            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".provider",file);
+            Intent share=new Intent(Intent.ACTION_SEND);
+            share.setType(file.getName().endsWith(".gz")?"application/gzip":"application/json");
+            share.putExtra(Intent.EXTRA_STREAM,uri);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share,"Share EmuCap trace"));
         });
+        pad.setOnLongClickListener(v->{emucapChooseFolder();return true;});
+        emucapAnalyzeButton.setOnLongClickListener(v->{emucapChooseFolder();return true;});
+        emucapRestoreLatest();
+        if(getPreferences(MODE_PRIVATE).getString(EXPORT_TREE,null)==null){
+            new AlertDialog.Builder(this).setTitle("Choose EmuCap export folder")
+              .setMessage("In the file picker open Documents, create an EmuCap folder, then tap Use this folder. Every saved trace will automatically export there. You can also hold Analyze or Pad to change the folder.")
+              .setPositiveButton("Choose folder",(d,w)->emucapChooseFolder()).setNegativeButton("Later",null).show();
+        }
     }
 
     public void openFile(){
@@ -583,6 +620,20 @@ public class EnhancedNativeActivity extends NativeActivity {
     }
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if(requestCode==EMUCAP_FOLDER_REQUEST){
+            if(resultCode==RESULT_OK && data!=null && data.getData()!=null){
+                Uri folder=data.getData();
+                try{
+                    getContentResolver().takePersistableUriPermission(folder,data.getFlags()&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+                    getPreferences(MODE_PRIVATE).edit().putString(EXPORT_TREE,folder.toString()).apply();
+                    Toast.makeText(this,"EmuCap export folder saved",Toast.LENGTH_SHORT).show();
+                    final File latest=emucapLastExport;
+                    if(latest!=null)new Thread(()->{try{emucapLastPublic=emucapPublish(latest);}catch(Exception ignored){runOnUiThread(()->Toast.makeText(this,"Could not copy latest export; use Share",Toast.LENGTH_LONG).show());}},"EmuCap-Folder").start();
+                }catch(Exception e){Toast.makeText(this,"Could not access folder",Toast.LENGTH_LONG).show();}
+            }
+            return;
+        }
+
         // If the selection didn't work
         if (resultCode != RESULT_OK) {
             // Exit without doing anything else
