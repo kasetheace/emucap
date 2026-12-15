@@ -118,7 +118,7 @@ static TraceSpool spool_writes;
 static TraceSpool spool_vram_snap;
 static TraceSpool spool_oam_snap;
 static TraceSpool spool_research;
-typedef struct {uint32_t frame,step,elapsed;uint16_t watch[5];uint8_t rgb565[240*160*2];} TraceResearch;
+typedef struct {uint32_t frame,step,elapsed;uint16_t watch[5],mask,duration;uint8_t rgb565[240*160*2];} TraceResearch;
 static void close_spools(void) {
     if(spool_research.fp)fclose(spool_research.fp);
     spool_research=(TraceSpool){0};
@@ -388,10 +388,10 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
     trace_leave();
 }
 
-void emucap_trace_research_frame(const uint8_t *rgba,const uint8_t *iwram,uint32_t step,uint32_t elapsed){
+void emucap_trace_research_frame(const uint8_t *rgba,const uint8_t *iwram,uint32_t step,uint32_t elapsed,uint16_t mask,uint16_t duration){
     if(!trace_enter())return;
     TraceResearch row={0};
-    row.frame=frame_count?frame_count-1:0;row.step=step;row.elapsed=elapsed;
+    row.frame=frame_count?frame_count-1:0;row.step=step;row.elapsed=elapsed;row.mask=mask;row.duration=duration;
     const uint16_t offsets[]={0x3100,0x3f14,0x3f6c,0x3b5c,0x3128};
     for(int i=0;i<5;i++)row.watch[i]=iwram[offsets[i]]|(iwram[offsets[i]+1]<<8);
     for(unsigned i=0;i<240u*160u;i++){
@@ -553,7 +553,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
     for(uint64_t i=0;i<spool_research.total;i++){
       TraceResearch row;
       if(fread(&row,sizeof(row),1,spool_research.fp)!=1){spool_error=true;break;}
-      fprintf(fp,"    {\"frame\":%u,\"step\":%u,\"elapsed\":%u,\"held\":%u,\"previous\":%u,\"pressed\":%u,\"released\":%u,\"pressed_copy\":%u,\"rgb565\":\"",row.frame,row.step,row.elapsed,row.watch[0],row.watch[1],row.watch[2],row.watch[3],row.watch[4]);
+      fprintf(fp,"    {\"frame\":%u,\"step\":%u,\"elapsed\":%u,\"input_mask\":%u,\"step_duration\":%u,\"held\":%u,\"previous\":%u,\"pressed\":%u,\"released\":%u,\"pressed_copy\":%u,\"rgb565\":\"",row.frame,row.step,row.elapsed,row.mask,row.duration,row.watch[0],row.watch[1],row.watch[2],row.watch[3],row.watch[4]);
       write_hex(fp,row.rgb565,sizeof(row.rgb565));
       fprintf(fp,"\"}%s\n",i+1<spool_research.total?",":"");
     }

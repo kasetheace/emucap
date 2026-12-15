@@ -2775,17 +2775,35 @@ se_lcd_info_t se_get_lcd_info(){
 static int emucap_trace_ui_status=0;
 static void emucap_android_trace_action(int action);
 typedef struct {uint16_t mask,frames;const char *label;} EmucapStep;
-static const EmucapStep emucap_steps[]={
+static const EmucapStep emucap_default_steps[]={
  {0,10,"Idle"},{1,1,"A press"},{1,12,"A hold"},{0,6,"A release"},
  {2,1,"B press"},{2,12,"B hold"},{0,8,"B release"},{66,10,"Up + B"},
  {0,8,"Release"},{256,45,"R hold"},{0,8,"R release"},{512,12,"L hold"},{0,8,"Release all"}
 };
+static EmucapStep emucap_steps[64];
+static int emucap_step_count=0,emucap_edit_step=0;
+static const char *emucap_profile="Input sweep";
+static void emucap_load_profile(int profile){
+  static const EmucapStep idle[]={{0,60,"Idle"}};
+  static const EmucapStep move[]={{0,10,"Idle"},{16,30,"Right"},{0,6,"Release"},{32,30,"Left"},{0,8,"Release"},{16,2,"Right tap"},{0,2,"Release"},{16,40,"Right hold"},{0,10,"Release"}};
+  static const EmucapStep jump[]={{0,10,"Idle"},{1,1,"Jump press"},{0,40,"Release"},{17,12,"Right + A"},{2,8,"Air B"},{0,40,"Release"}};
+  static const EmucapStep combo[]={{0,10,"Idle"},{2,2,"B"},{0,5,"Release"},{2,2,"B"},{0,5,"Release"},{2,2,"B"},{0,30,"Release"}};
+  static const EmucapStep energy[]={{0,10,"Idle"},{256,120,"R hold"},{0,60,"R release"}};
+  static const EmucapStep special[]={{0,10,"Idle"},{768,12,"L + R"},{0,60,"Release"}};
+  const EmucapStep *src=emucap_default_steps;size_t n=sizeof(emucap_default_steps)/sizeof(*src);
+  emucap_profile="Input sweep";
+#define EC_PROFILE(i,a,label) case i:src=a;n=sizeof(a)/sizeof(*src);emucap_profile=label;break
+  switch(profile){EC_PROFILE(1,idle,"Idle");EC_PROFILE(2,move,"Movement");EC_PROFILE(3,jump,"Jump and aerial input");EC_PROFILE(4,combo,"Repeated B");EC_PROFILE(5,energy,"R hold and release");EC_PROFILE(6,special,"L + R");}
+#undef EC_PROFILE
+  memcpy(emucap_steps,src,n*sizeof(*src));emucap_step_count=(int)n;emucap_edit_step=0;
+}
 static int emucap_script_state=0,emucap_script_step=0,emucap_script_elapsed=0;
 static double emucap_script_start_time=0;
 static bool emucap_research_open=false;
 static const int emucap_keys[10]={SE_KEY_A,SE_KEY_B,SE_KEY_SELECT,SE_KEY_START,SE_KEY_RIGHT,SE_KEY_LEFT,SE_KEY_UP,SE_KEY_DOWN,SE_KEY_R,SE_KEY_L};
 static void emucap_script_begin(){
   if(emucap_script_state || (emucap_trace_ui_status&3) || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)return;
+  if(!emucap_step_count)emucap_load_profile(0);
   emucap_script_step=emucap_script_elapsed=0;
   emucap_script_state=1;
   emucap_script_start_time=se_time();
@@ -2825,10 +2843,10 @@ static void se_emulate_single_frame(){
     gba_tick(&emu_state, &core.gba, &scratch.gba);
 #ifdef SE_PLATFORM_ANDROID
     if(emucap_script_state==2){
-      emucap_trace_research_frame(scratch.gba.framebuffer,core.gba.mem.wram1,emucap_script_step,emucap_script_elapsed);
+      emucap_trace_research_frame(scratch.gba.framebuffer,core.gba.mem.wram1,emucap_script_step,emucap_script_elapsed,emucap_steps[emucap_script_step].mask,emucap_steps[emucap_script_step].frames);
       if(++emucap_script_elapsed>=emucap_steps[emucap_script_step].frames){
         emucap_script_elapsed=0;
-        if(++emucap_script_step>=sizeof(emucap_steps)/sizeof(emucap_steps[0])){
+        if(++emucap_script_step>=emucap_step_count){
           emucap_script_stop();
         }
       }
@@ -7543,10 +7561,37 @@ static void frame(void) {
       se_text("Research tools");
       bool ready=emu_state.rom_loaded && emu_state.system==SYSTEM_GBA;
       if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
+      if(!emucap_step_count)emucap_load_profile(0);
+      if(igBeginCombo("Profile",emucap_profile,ImGuiComboFlags_None)){
+        const char *names[]={"Input sweep","Idle","Movement","Jump and aerial input","Repeated B","R hold and release","L + R"};
+        for(int i=0;i<7;i++)if(igSelectableBool(names[i],false,ImGuiSelectableFlags_None,(ImVec2){0,0}))emucap_load_profile(i);
+        igEndCombo();
+      }
+      se_text("Step %d / %d",emucap_edit_step+1,emucap_step_count);
+      if(se_button("Previous",(ImVec2){100,34})&&emucap_edit_step>0)emucap_edit_step--;
+      igSameLine(0,4);
+      if(se_button("Next",(ImVec2){100,34})&&emucap_edit_step+1<emucap_step_count)emucap_edit_step++;
+      EmucapStep *edit=&emucap_steps[emucap_edit_step];
+      int duration=edit->frames;
+      igSetNextItemWidth(110);
+      if(igInputInt("Frames",&duration,1,10,ImGuiInputTextFlags_None)){edit->frames=duration<1?1:duration>600?600:duration;emucap_profile="Custom";}
+      const char *keynames[]={"A","B","Select","Start","Right","Left","Up","Down","R","L"};
+      for(int i=0;i<10;i++){
+        if(i%3)igSameLine(0,8);
+        bool held=(edit->mask>>i)&1;
+        if(igCheckbox(keynames[i],&held)){edit->mask^=1u<<i;emucap_profile="Custom";}
+      }
+      if(se_button("Add step",(ImVec2){100,34})&&emucap_step_count<64){emucap_edit_step=emucap_step_count++;emucap_steps[emucap_edit_step]=(EmucapStep){0,10,"Custom"};emucap_profile="Custom";}
+      igSameLine(0,4);
+      if(se_button("Remove",(ImVec2){100,34})&&emucap_step_count>1){memmove(edit,edit+1,(emucap_step_count-emucap_edit_step-1)*sizeof(*edit));emucap_step_count--;if(emucap_edit_step>=emucap_step_count)emucap_edit_step--;emucap_profile="Custom";}
+      int total=0;for(int i=0;i<emucap_step_count;i++)total+=emucap_steps[i].frames;
+      se_text("Total: %d frames",total);
+      if(total>1800)se_push_disabled();
       if(se_button("Run input test",(ImVec2){220,42})){emucap_script_begin();emucap_research_open=false;igCloseCurrentPopup();}
+      if(total>1800)se_pop_disabled();
       if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
       if(emucap_script_state){
-        se_text("Test step %d / %d",emucap_script_step+1,(int)(sizeof(emucap_steps)/sizeof(emucap_steps[0])));
+        se_text("Test step %d / %d",emucap_script_step+1,(int)(emucap_step_count));
         if(se_button("Cancel test",(ImVec2){220,42}))emucap_script_stop();
       }
       if(!ready || emucap_script_state)se_push_disabled();
