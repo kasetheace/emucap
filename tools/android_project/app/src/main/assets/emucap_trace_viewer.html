@@ -69,24 +69,51 @@ function checkTrace(value){
  return value;
 }
 function setStatus(message,error=false){el("status").textContent=message;el("status").style.color=error?"#ffafa9":"var(--good)";}
+/* The native recorder emits one JSON record per line. Bounded preview
+   intentionally does not claim support for arbitrary minified JSON. */
+const previewCaps={pc_coverage:65536,button_changes:2000,ram_changes:20000,instruction_samples:20000,animation_events:3000,actor_snapshots:3000,memory_writes:20000,obj_vram_snapshots:0,oam_frames:0};
+async function streamPreview(file){
+ const reader=file.stream().getReader(),decoder=new TextDecoder();
+ let pending="",section=null,closed=false,bytes=0;const result={preview:true,preview_counts:{}};
+ for(const k of Object.keys(previewCaps)){result[k]=[];result.preview_counts[k]=0;}
+ function line(raw){
+  const s=raw.trim();if(!s)return;
+  if(s==="}"&&section===null){closed=true;return;}
+  if(section!==null){
+   if(/^\],?$/.test(s)){section=null;return;}
+   if(!s.startsWith("{"))throw Error("Unsupported trace array layout");
+   const value=JSON.parse(s.replace(/,$/,""));
+   if(Object.prototype.hasOwnProperty.call(previewCaps,section)){result.preview_counts[section]++;if(result[section].length<previewCaps[section])result[section].push(value);}
+   return;
+  }
+  const a=s.match(/^"([A-Za-z0-9_]+)"\s*:\s*\[$/);if(a){section=a[1];return;}
+  if(s==="{")return;
+  if(/^"[A-Za-z0-9_]+"\s*:/.test(s)){const obj=JSON.parse("{"+s.replace(/,$/,"")+"}");for(const [k,v] of Object.entries(obj))if(typeof v!=="object"&&k!=="preview")result[k]=v;return;}
+  throw Error("Unsupported trace layout");
+ }
+ try{while(true){const r=await reader.read();if(r.done)break;bytes+=r.value.length;pending+=decoder.decode(r.value,{stream:true});let start=0,end;while((end=pending.indexOf("\n",start))!==-1){line(pending.slice(start,end));start=end+1;}pending=pending.slice(start);if(pending.length>200000)throw Error("Trace record exceeds preview line limit");setStatus("Scanning "+Math.round(bytes/1048576)+" MiB…");}pending+=decoder.decode();if(pending.trim())line(pending);}finally{reader.releaseLock();}
+ if(!closed||section!==null||result.schema!=="emucap.gba.trace.v1")throw Error("Incomplete or unsupported EmuCap recording");
+ return result;
+}
+function previewNotice(t){return t?.preview?"Bounded preview: first records only; graphics banks omitted. Counts and comparisons may be incomplete. Use the full desktop pipeline for complete analysis.":"";}
+
 async function loadPicked(file,target){
  if(!file)return;
  try{
-  if(file.size>40*1024*1024)throw new Error("File exceeds 40 MB size limit.");
-  const t=checkTrace(JSON.parse(await file.text()));
+  const t=checkTrace(file.size>40*1024*1024?await streamPreview(file):JSON.parse(await file.text()));
   if(target==="action"){actionTrace=t;el("actionName").textContent=file.name;}
   else{idleTrace=t;el("baselineName").textContent=file.name;}
-  render();setStatus("Loaded "+file.name);
+  render();setStatus("Loaded "+file.name+" "+previewNotice(t),!!t.preview);
  }catch(e){setStatus(String(e.message||e),true);}
 }
 el("actionFile").addEventListener("change",e=>loadPicked(e.target.files[0],"action"));
 el("baselineFile").addEventListener("change",e=>loadPicked(e.target.files[0],"baseline"));
 window.loadTraceFromAndroid=function(source){
- try{actionTrace=checkTrace(JSON.parse(source));el("actionName").textContent="Current APK recording";render();setStatus("Loaded recording saved by the app.");}
+ try{actionTrace=checkTrace(JSON.parse(source));el("actionName").textContent="Current APK recording";render();setStatus("Loaded recording saved by the app. "+previewNotice(actionTrace),!!actionTrace.preview);}
  catch(e){setStatus("Could not open APK recording: "+e.message,true);}
 };
 window.loadBaselineFromAndroid=function(source){
- try{idleTrace=checkTrace(JSON.parse(source));el("baselineName").textContent="Saved APK baseline";render();setStatus("Loaded saved idle baseline.");}
+ try{idleTrace=checkTrace(JSON.parse(source));el("baselineName").textContent="Saved APK baseline";render();setStatus("Loaded saved idle baseline. "+previewNotice(idleTrace),!!idleTrace.preview);}
  catch(e){setStatus("Could not open saved baseline: "+e.message,true);}
 };
 function addCells(body,cells){
@@ -110,14 +137,14 @@ function render(){
  if(!actionTrace)return;
  const a=actionTrace,b=idleTrace;
  const metrics=[
-  ["Frames",fmt(a.frames)],["Instructions observed",fmt(a.instructions_observed)],
+  ["View",a.preview?"Bounded preview":"Full file"],["Frames",fmt(a.frames)],["Instructions observed",fmt(a.instructions_observed)],
   ["ROM PCs",fmt((a.pc_coverage||[]).length)],["Button events",fmt((a.button_changes||[]).length)],
   ["RAM samples",fmt((a.ram_changes||[]).length)],["Baseline",b?fmt(b.frames)+" frames":"Not loaded"],
   ["ROM ID",a.rom_fingerprint_fnv1a64||"Unknown"]];
  el("metrics").replaceChildren();
  metrics.forEach(([name,value])=>{const box=document.createElement("div");box.className="metric";const strong=document.createElement("strong");strong.textContent=value;const span=document.createElement("span");span.textContent=name;box.append(strong,span);el("metrics").appendChild(box);});
- const problems=number(a.pc_overflow)+number(a.ram_change_overflow)+number(a.button_overflow);
- if(problems)setStatus("Warning: buffers omitted "+fmt(problems)+" observations. Keep recordings shorter.",true);
+ const problems=Object.entries(a).filter(([k])=>k.endsWith("_overflow")).reduce((s,[,v])=>s+number(v),0);
+ if(a.preview||b?.preview)setStatus(previewNotice(a.preview?a:b),true);else if(problems)setStatus("Warning: buffers omitted "+fmt(problems)+" observations. Keep recordings shorter.",true);
  if(b && a.rom_fingerprint_fnv1a64 && b.rom_fingerprint_fnv1a64 &&
     a.rom_fingerprint_fnv1a64!=="0x0000000000000000" &&
     b.rom_fingerprint_fnv1a64!=="0x0000000000000000" &&

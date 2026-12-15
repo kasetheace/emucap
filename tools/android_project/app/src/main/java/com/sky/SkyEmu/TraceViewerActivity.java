@@ -15,6 +15,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -120,10 +121,11 @@ public class TraceViewerActivity extends Activity {
                 File verified = file.getCanonicalFile();
                 if (!verified.getPath().startsWith(directory.getPath() + File.separator)
                         || !verified.getName().endsWith(".json")
-                        || !verified.isFile() || verified.length() > MAX_TRACE_BYTES) {
+                        || !verified.isFile()) {
                     throw new IllegalArgumentException("Invalid trace path or file size.");
                 }
-                StringBuilder buffer = new StringBuilder((int) verified.length());
+                StringBuilder buffer = new StringBuilder((int)Math.min(verified.length(),MAX_TRACE_BYTES));
+                if(verified.length()>MAX_TRACE_BYTES){buffer.append(streamPreview(verified).toString());} else {
                 try (BufferedReader reader = new BufferedReader(
                         new InputStreamReader(new FileInputStream(verified), "UTF-8"))) {
                     char[] chunk = new char[8192];
@@ -133,6 +135,7 @@ public class TraceViewerActivity extends Activity {
                         if (buffer.length() > MAX_TRACE_BYTES)
                             throw new IllegalArgumentException("Trace too large.");
                     }
+                }
                 }
                 String script = (baseline
                         ? "window.loadBaselineFromAndroid(" : "window.loadTraceFromAndroid(")
@@ -146,6 +149,49 @@ public class TraceViewerActivity extends Activity {
                         Toast.LENGTH_LONG).show());
             }
         }, "EmuCap-Trace-Reader").start();
+    }
+
+    /** Bounded prefix preview of recorder-formatted JSON. No graphics payloads retained. */
+    private JSONObject streamPreview(File file) throws Exception {
+        String[] keys={"pc_coverage","button_changes","ram_changes","instruction_samples","animation_events","actor_snapshots","memory_writes","obj_vram_snapshots","oam_frames"};
+        int[] caps={65536,2000,20000,20000,3000,3000,20000,0,0};
+        JSONObject result=new JSONObject(),counts=new JSONObject();
+        result.put("preview",true);result.put("preview_counts",counts);
+        for(String key:keys){result.put(key,new JSONArray());counts.put(key,0L);}
+        String section=null; boolean closed=false;
+        try(BufferedReader reader=new BufferedReader(new InputStreamReader(new FileInputStream(file),"UTF-8"))){
+            String raw;
+            while((raw=reader.readLine())!=null){
+                if(raw.length()>200000)throw new IllegalArgumentException("Unsupported trace line length");
+                String line=raw.trim();if(line.isEmpty())continue;
+                if(section!=null){
+                    if(line.equals("],")||line.equals("]")){section=null;continue;}
+                    if(!line.startsWith("{"))throw new IllegalArgumentException("Unsupported trace array layout");
+                    if(line.endsWith(","))line=line.substring(0,line.length()-1);
+                    JSONObject row=new JSONObject(line);
+                    for(int i=0;i<keys.length;i++)if(keys[i].equals(section)){
+                        counts.put(section,counts.getLong(section)+1);
+                        JSONArray target=result.getJSONArray(section);
+                        if(target.length()<caps[i])target.put(row);
+                        break;
+                    }
+                    continue;
+                }
+                if(line.equals("{"))continue;
+                if(line.equals("}")){closed=true;continue;}
+                if(line.endsWith("[")){
+                    int end=line.indexOf('"',1);
+                    if(!line.startsWith("\"")||end<0)throw new IllegalArgumentException("Unsupported array");
+                    section=line.substring(1,end);continue;
+                }
+                if(line.endsWith(","))line=line.substring(0,line.length()-1);
+                JSONObject scalar=new JSONObject("{"+line+"}");
+                java.util.Iterator<String> it=scalar.keys();
+                while(it.hasNext()){String k=it.next();Object value=scalar.get(k);if(!k.equals("preview")&&!(value instanceof JSONObject)&&!(value instanceof JSONArray))result.put(k,value);}
+            }
+        }
+        if(!closed||section!=null||!"emucap.gba.trace.v1".equals(result.optString("schema")))throw new IllegalArgumentException("Incomplete or unsupported recording");
+        return result;
     }
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
