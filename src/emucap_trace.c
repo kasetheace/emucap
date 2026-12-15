@@ -118,7 +118,12 @@ static TraceSpool spool_writes;
 static TraceSpool spool_vram_snap;
 static TraceSpool spool_oam_snap;
 static TraceSpool spool_research;
-static TraceSpool spool_bg_bank,spool_bg_frame,spool_audio;
+static TraceSpool spool_bg_bank,spool_bg_frame,spool_audio,spool_combat;
+#define COMBAT_CAP 4096u
+typedef struct {uint32_t frame,pc,opcode,lr,r[4],rng;uint8_t target[0xb2],other[0x60];uint8_t other_valid;} TraceCombat;
+static TraceCombat combat_rows[COMBAT_CAP];
+static uint32_t combat_count;
+static uint64_t combat_overflow;
 typedef struct {uint32_t frame,pc,address,value;uint8_t width,thumb;} TraceAudio;
 #define AUDIO_CAP 8192u
 static TraceAudio audio_rows[AUDIO_CAP];
@@ -131,6 +136,8 @@ static bool bg_have=false;
 
 typedef struct {uint32_t frame,step,elapsed;uint16_t watch[5],mask,duration;uint8_t rgb565[240*160*2];} TraceResearch;
 static void close_spools(void) {
+    if(spool_combat.fp)fclose(spool_combat.fp);
+    spool_combat=(TraceSpool){0};combat_count=0;combat_overflow=0;
     if(spool_audio.fp)fclose(spool_audio.fp);
     spool_audio=(TraceSpool){0};audio_count=0;audio_overflow=0;
     if(spool_bg_bank.fp)fclose(spool_bg_bank.fp);
@@ -163,7 +170,7 @@ static bool open_spool(TraceSpool *s,const char *dir,const char *tag) {
 }
 static bool open_spools(const char *dir) {
     close_spools();
-    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research") && open_spool(&spool_bg_bank,dir,"bg_bank") && open_spool(&spool_bg_frame,dir,"bg_frame") && open_spool(&spool_audio,dir,"audio"))) {
+    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research") && open_spool(&spool_bg_bank,dir,"bg_bank") && open_spool(&spool_bg_frame,dir,"bg_frame") && open_spool(&spool_audio,dir,"audio") && open_spool(&spool_combat,dir,"combat"))) {
         close_spools();return false;
     }
     spool_error=false;return true;
@@ -176,6 +183,7 @@ static void flush_spool(TraceSpool *s,void *data,size_t size,uint32_t *count) {
     *count=0;
 }
 static void flush_spools(void) {
+    flush_spool(&spool_combat,combat_rows,sizeof(combat_rows[0]),&combat_count);
     flush_spool(&spool_audio,audio_rows,sizeof(audio_rows[0]),&audio_count);
     flush_spool(&spool_buttons,buttons,sizeof(buttons[0]),&button_count);
     flush_spool(&spool_samples,samples,sizeof(samples[0]),&sample_count);
@@ -201,6 +209,7 @@ static bool prepare_spools(void) {
     if(fflush(spool_bg_bank.fp)!=0 || fseek(spool_bg_bank.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_bg_frame.fp)!=0 || fseek(spool_bg_frame.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_audio.fp)!=0 || fseek(spool_audio.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_combat.fp)!=0 || fseek(spool_combat.fp,0,SEEK_SET)!=0)return false;
     return true;
 }
 
@@ -283,9 +292,29 @@ static void capture_actor(uint32_t base, uint32_t caller, const uint8_t *ewram, 
     s->frame=frame_count; s->base=base; s->caller=caller;
     memcpy(s->bytes,p,TRACE_ACTOR_SIZE);
 }
+static const uint8_t *combat_ram(uint32_t p,uint32_t size,const uint8_t *e,const uint8_t *i){
+    if(p>=0x02000000u&&p<=0x02040000u-size)return e+p-0x02000000u;
+    if(p>=0x03000000u&&p<=0x03008000u-size)return i+p-0x03000000u;
+    return NULL;
+}
+static void capture_combat(uint32_t pc,uint32_t opcode,const uint32_t *regs,const uint8_t *e,const uint8_t *i){
+    const uint8_t *target=combat_ram(regs[0],0xb2,e,i);
+    if(!target||(regs[0]&3u))return;
+    bool terrain=pc==0x08003314u||pc==0x08003498u;
+    if(terrain && (regs[1]!=regs[0]+0x74u||!target[0x80]))return;
+    if(combat_count>=COMBAT_CAP){combat_overflow++;return;}
+    TraceCombat *r=&combat_rows[combat_count++];memset(r,0,sizeof(*r));
+    r->frame=frame_count;r->pc=pc;r->opcode=opcode;r->lr=regs[14];memcpy(r->r,regs,sizeof(r->r));
+    memcpy(r->target,target,sizeof(r->target));memcpy(&r->rng,i+0x6c50,4);
+    if(pc!=0x0800e050u){
+        const uint8_t *other=combat_ram(regs[1],sizeof(r->other),e,i);
+        if(other){memcpy(r->other,other,sizeof(r->other));r->other_valid=1;}
+    }
+}
 void emucap_trace_on_instruction(uint32_t address, uint32_t opcode, uint8_t thumb, const uint32_t *regs, const uint8_t *ewram, const uint8_t *iwram) {
     if (!trace_enter()) return;
     instructions_seen++;
+    if(aa_header_candidate && thumb && (address==0x08003314u||address==0x08003498u||address==0x080243f8u||address==0x0805c0acu||address==0x0800e050u))capture_combat(address,opcode,regs,ewram,iwram);
     if(aa_header_candidate && thumb && address==0x080050b4u)
         capture_actor(regs[0],regs[14],ewram,iwram);
     if (address==0x0810e9c0u || address==0x080f0434u || address==0x0810ebc8u || address==0x08115a98u || address==0x08115a9cu) {
@@ -620,6 +649,12 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
     for(uint64_t i=0;i<spool_audio.total;i++){
       TraceAudio row;if(fread(&row,sizeof(row),1,spool_audio.fp)!=1){spool_error=true;break;}
       fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"address\":\"0x%08x\",\"value\":%u,\"width\":%u,\"thumb\":%s}%s\n",row.frame,row.pc,row.address,row.value,row.width,row.thumb?"true":"false",i+1<spool_audio.total?",":"");
+    }
+    fprintf(fp,"  ],\n  \"combat_overflow\":%llu,\n  \"combat_events\":[\n",(unsigned long long)combat_overflow);
+    for(uint64_t k=0;k<spool_combat.total;k++){
+      TraceCombat r;if(fread(&r,sizeof(r),1,spool_combat.fp)!=1){spool_error=true;break;}
+      fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"lr\":\"0x%08x\",\"opcode\":\"0x%08x\",\"target\":\"0x%08x\",\"r1\":%u,\"r2\":%u,\"r3\":%u,\"rng\":%u,\"target_hex\":\"",r.frame,r.pc,r.lr,r.opcode,r.r[0],r.r[1],r.r[2],r.r[3],r.rng);
+      write_hex(fp,r.target,sizeof(r.target));fputs("\",\"other_hex\":\"",fp);if(r.other_valid)write_hex(fp,r.other,sizeof(r.other));fprintf(fp,"\"}%s\n",k+1<spool_combat.total?",":"");
     }
     fprintf(fp,"  ]\n}\n");
     bool success = ferror(fp) == 0 && !spool_error;
