@@ -633,6 +633,8 @@ const char* se_get_pref_path(){
 #ifdef SE_PLATFORM_ANDROID
 float se_android_get_display_dpi_scale();
 #endif
+static bool emucap_controller_connected=false;
+static bool emucap_hide_controller=false;
 static float se_dpi_scale(){
   if(gui_state.dpi_override)return gui_state.dpi_override/120.;
   static float dpi_scale = -1.0;
@@ -2864,7 +2866,7 @@ static void se_draw_emulated_system_screen(bool preview){
   float dims[2]={scr_w/se_dpi_scale(),scr_h/se_dpi_scale()};
   bool portrait = false; 
   float min_dim = se_compute_touchscreen_controls_min_dim(scr_w,scr_h, &portrait);
-  bool touch_controller_active = gui_state.last_touch_time>=0||gui_state.settings.auto_hide_touch_controls==false;
+  bool touch_controller_active = !emucap_hide_controller && (gui_state.last_touch_time>=0||gui_state.settings.auto_hide_touch_controls==false);
   if(!touch_controller_active)min_dim = 0;
 
   float native_w = dims[0], native_h = dims[1];
@@ -3956,7 +3958,7 @@ bool se_handle_keybind_settings(int keybind_type, se_keybind_state_t * state){
 }
 void se_draw_onscreen_controller(sb_emu_state_t*state, int mode, float win_x, float win_y, float win_w, float win_h, bool preview, bool center){  
   if(state->run_mode!=SB_MODE_RUN&&preview==false)return;
-  if(gui_state.block_touchscreen && !preview)return; 
+  if((gui_state.block_touchscreen || emucap_hide_controller) && !preview)return; 
 
   //Split the region in half if this is a both LEFT/RIGHT command
   float right_x_off = 0; 
@@ -4669,6 +4671,14 @@ void se_android_poll_events(bool visible){
     // Retrieves NativeActivity.
     jobject nativeActivity = activity->clazz;
     jclass ClassNativeActivity = (*pJNIEnv)->GetObjectClass(pJNIEnv, nativeActivity);
+    jmethodID controllerStatus=(*pJNIEnv)->GetMethodID(pJNIEnv,ClassNativeActivity,"emucapControllerStatus","()I");
+    int status=(*pJNIEnv)->CallIntMethod(pJNIEnv,nativeActivity,controllerStatus);
+    if(emucap_controller_connected && !(status&1)){
+      memset(cont->key.value,0,sizeof(cont->key.value));
+      memset(cont->analog.value,0,sizeof(cont->analog.value));
+    }
+    emucap_controller_connected=(status&1)!=0;
+    emucap_hide_controller=(status&3)==3;
     jmethodID getEvent= (*pJNIEnv)->GetMethodID(pJNIEnv, ClassNativeActivity, "getEvent", "()I" );
     jmethodID pollKeyboard= (*pJNIEnv)->GetMethodID(pJNIEnv, ClassNativeActivity, "pollKeyboard", "()V" );
     (*pJNIEnv)->CallVoidMethod(pJNIEnv, nativeActivity, pollKeyboard );
@@ -4698,6 +4708,7 @@ void se_android_poll_events(bool visible){
         int16_t value = SB_BFE(event,0,16);
         float fv = value/32768.;
         int axis = SB_BFE(event,16,8);
+        if(axis >= sizeof(cont->axis_last_zero_time)/sizeof(cont->axis_last_zero_time[0]))continue;
 
         if(fv<0.2&&fv>-0.2 && (int)axis < sizeof(cont->axis_last_zero_time)/sizeof(cont->axis_last_zero_time[0])){
           cont->axis_last_zero_time[axis]=se_time();
@@ -7719,7 +7730,7 @@ void se_load_settings(){
     char settings_path[SB_FILE_PATH_SIZE];
     snprintf(settings_path,SB_FILE_PATH_SIZE,"%suser_settings.bin",se_get_pref_path());
     if(!sb_load_file_data_into_buffer(settings_path,(void*)&gui_state.settings,sizeof(gui_state.settings))){gui_state.settings.settings_file_version=-1;}
-    int max_settings_version_supported =4;
+    int max_settings_version_supported =5;
     if(gui_state.settings.settings_file_version>max_settings_version_supported){
       gui_state.settings.volume=0.8;
       gui_state.settings.draw_debug_menu = false; 
@@ -7813,7 +7824,7 @@ static void se_compute_draw_lcd_rect(float *lcd_render_w, float *lcd_render_h, i
     float scr_h = *lcd_render_h;
     float native_w = SB_LCD_W;
     float native_h = SB_LCD_H;
-    bool touch_controller_active = gui_state.last_touch_time>=0||gui_state.settings.auto_hide_touch_controls==false;
+    bool touch_controller_active = !emucap_hide_controller && (gui_state.last_touch_time>=0||gui_state.settings.auto_hide_touch_controls==false);
     *nds_layout= gui_state.settings.nds_layout;
     if(emu_state.system==SYSTEM_GBA){native_w = GBA_LCD_W; native_h = GBA_LCD_H;}
     else if(emu_state.system==SYSTEM_NDS){
@@ -8069,7 +8080,7 @@ static int se_draw_theme_region_tint_partial(int region, float x, float y, float
   int overlap_mask = w<h? SE_AVOID_OVERLAP_PORTRAIT : SE_AVOID_OVERLAP_LANDSCAPE;
   //When overlap is allowed, just render gamepad over screen
   if((gui_state.settings.avoid_overlaping_touchscreen&overlap_mask)==0)gamepad_mask = 0x0;
-  if(gui_state.settings.auto_hide_touch_controls && gui_state.last_touch_time<0.01){
+  if(emucap_hide_controller || (gui_state.settings.auto_hide_touch_controls && gui_state.last_touch_time<0.01)){
     skip_mask = SE_RESIZE_ONLY_LANDSCAPE | SE_RESIZE_ONLY_PORTRAIT;
     gamepad_mask = 0;
   }
@@ -8123,7 +8134,7 @@ static int se_draw_theme_region_tint_partial(int region, float x, float y, float
     SE_RPT2 non_fixed_pixels[r]      = dims[r]-fixed_pixels[r]-lcd_dims[r];
     SE_RPT2 non_fixed_pixels_scale[r]= (non_fixed_pixels[r])/(rdims[r]*uniform_scale_factor-fixed_pixels[r]-screen_pixels[r]);
 
-    bool touch_controller_active = gui_state.last_touch_time>=0||gui_state.settings.auto_hide_touch_controls==false;
+    bool touch_controller_active = !emucap_hide_controller && (gui_state.last_touch_time>=0||gui_state.settings.auto_hide_touch_controls==false);
     if(!touch_controller_active)min_dim = 0;
     float adj[2]={0,0};
     //Shrink screen to fit gamepad

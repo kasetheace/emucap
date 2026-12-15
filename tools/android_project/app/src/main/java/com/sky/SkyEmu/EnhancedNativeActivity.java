@@ -28,6 +28,10 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 
 import android.app.NativeActivity;
+import android.app.AlertDialog;
+import android.hardware.input.InputManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -64,6 +68,46 @@ public class EnhancedNativeActivity extends NativeActivity {
     private Button emucapShareButton;
     private Button emucapAnalyzeButton;
     private boolean emucapRecording;
+    private volatile int emucapPadStatus;
+    private String emucapPadName = "No controller";
+    private boolean emucapAutoHide = true;
+    private boolean emucapShortcuts = true;
+    private boolean emucapL3, emucapR3, emucapChord;
+    private InputManager emucapInputManager;
+    private final InputManager.InputDeviceListener emucapDevices = new InputManager.InputDeviceListener(){
+        public void onInputDeviceAdded(int id){emucapRefreshPads();}
+        public void onInputDeviceRemoved(int id){emucapRefreshPads();}
+        public void onInputDeviceChanged(int id){emucapRefreshPads();}
+    };
+    private void emucapRefreshPads(){
+        String name=null;
+        for(int id:InputDevice.getDeviceIds()){
+            InputDevice d=InputDevice.getDevice(id);
+            if(d!=null && !d.isVirtual() && ((d.getSources()&SOURCE_GAMEPAD)==SOURCE_GAMEPAD || (d.getSources()&SOURCE_JOYSTICK)==SOURCE_JOYSTICK)){name=d.getName();break;}
+        }
+        emucapPadName=name==null?"No controller":name;
+        emucapPadStatus=(name==null?0:1)|(emucapAutoHide?2:0);
+        if(name==null){emucapL3=false;emucapR3=false;emucapChord=false;}
+    }
+    public int emucapControllerStatus(){return emucapPadStatus;}
+    private boolean emucapShortcut(KeyEvent e){
+        if(!emucapShortcuts || (e.getSource()&SOURCE_GAMEPAD)!=SOURCE_GAMEPAD)return false;
+        int key=e.getKeyCode();
+        if(key!=KEYCODE_BUTTON_THUMBL && key!=KEYCODE_BUTTON_THUMBR)return false;
+        boolean down=e.getAction()==ACTION_DOWN;
+        if(key==KEYCODE_BUTTON_THUMBL)emucapL3=down;else emucapR3=down;
+        if(emucapL3 && emucapR3 && !emucapChord){emucapChord=true;if(emucapRecordButton!=null && emucapRecordButton.isEnabled())emucapRecordButton.performClick();}
+        if(!emucapL3 && !emucapR3)emucapChord=false;
+        return true;
+    }
+    private void emucapControllerOptions(){
+        new AlertDialog.Builder(this).setTitle("Controller: "+emucapPadName)
+            .setMultiChoiceItems(new String[]{"Hide touchscreen when connected","L3 + R3 toggles recording"},new boolean[]{emucapAutoHide,emucapShortcuts},(d,which,checked)->{
+                if(which==0)emucapAutoHide=checked;else {emucapShortcuts=checked;emucapL3=false;emucapR3=false;emucapChord=false;}
+                getPreferences(MODE_PRIVATE).edit().putBoolean("autoHidePad",emucapAutoHide).putBoolean("padShortcuts",emucapShortcuts).apply();emucapRefreshPads();
+            }).setPositiveButton("Done",null).show();
+    }
+    @Override protected void onDestroy(){if(emucapInputManager!=null)emucapInputManager.unregisterInputDeviceListener(emucapDevices);super.onDestroy();}
     private File emucapLastTrace;
 
     static {
@@ -309,6 +353,11 @@ public class EnhancedNativeActivity extends NativeActivity {
                         }
                     });
         }
+        emucapAutoHide=getPreferences(MODE_PRIVATE).getBoolean("autoHidePad",true);
+        emucapShortcuts=getPreferences(MODE_PRIVATE).getBoolean("padShortcuts",true);
+        emucapInputManager=(InputManager)getSystemService(INPUT_SERVICE);
+        if(emucapInputManager!=null)emucapInputManager.registerInputDeviceListener(emucapDevices,new Handler(Looper.getMainLooper()));
+        emucapRefreshPads();
         emucapAddOverlay();
     }
     /* Optional in-game tracing overlay. It does not affect normal SkyEmu input. */
@@ -349,6 +398,9 @@ public class EnhancedNativeActivity extends NativeActivity {
         emucapAnalyzeButton.setAllCaps(false);
         emucapAnalyzeButton.setFocusable(false);
         controls.addView(emucapAnalyzeButton);
+        Button pad=new Button(this);
+        pad.setText("Pad");pad.setAllCaps(false);pad.setTextSize(16);pad.setMinHeight(emucapDp(48));pad.setFocusable(false);
+        pad.setOnClickListener(v->emucapControllerOptions());controls.addView(pad);
 
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -473,6 +525,7 @@ public class EnhancedNativeActivity extends NativeActivity {
     }
     @Override
     public boolean onKeyDown(int keycode, KeyEvent event) {
+        if(emucapShortcut(event))return true;
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             return true;
         }
@@ -489,6 +542,7 @@ public class EnhancedNativeActivity extends NativeActivity {
     }
     @Override
     public boolean onKeyUp(int keycode, KeyEvent event) {
+        if(emucapShortcut(event))return true;
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             return true;
         }
