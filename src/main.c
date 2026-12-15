@@ -504,6 +504,7 @@ typedef struct {
 
 #ifdef SE_PLATFORM_ANDROID
 #define SE_MENU_BAR_HEIGHT 44
+#define EMUCAP_TRACE_ROW_HEIGHT 46
 #else
 #define SE_MENU_BAR_HEIGHT 25
 #endif
@@ -4533,6 +4534,23 @@ void se_boxed_image_triple_label(const char * first_label, const char* second_la
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,     TAG, __VA_ARGS__)
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG,    TAG, __VA_ARGS__)
 
+static int emucap_trace_ui_status=0;
+static void emucap_android_trace_action(int action){
+  ANativeActivity* activity=(ANativeActivity*)sapp_android_get_native_activity();
+  JNIEnv* env=NULL;
+  JavaVM* vm=activity->vm;
+  jint state=(*vm)->GetEnv(vm,(void**)&env,JNI_VERSION_1_6);
+  bool attached=false;
+  if(state==JNI_EDETACHED){
+    if((*vm)->AttachCurrentThread(vm,&env,NULL)!=JNI_OK)return;
+    attached=true;
+  }else if(state!=JNI_OK)return;
+  jclass cls=(*env)->GetObjectClass(env,activity->clazz);
+  jmethodID method=(*env)->GetMethodID(env,cls,"emucapTraceAction","(I)V");
+  if(method)(*env)->CallVoidMethod(env,activity->clazz,method,(jint)action);
+  (*env)->DeleteLocalRef(env,cls);
+  if(attached)(*vm)->DetachCurrentThread(vm);
+}
 void se_android_open_file_picker(){
   ANativeActivity* activity =(ANativeActivity*)sapp_android_get_native_activity();
   // Attaches the current thread to the JVM.
@@ -4671,6 +4689,8 @@ void se_android_poll_events(bool visible){
     // Retrieves NativeActivity.
     jobject nativeActivity = activity->clazz;
     jclass ClassNativeActivity = (*pJNIEnv)->GetObjectClass(pJNIEnv, nativeActivity);
+    jmethodID traceStatus=(*pJNIEnv)->GetMethodID(pJNIEnv,ClassNativeActivity,"emucapTraceStatus","()I");
+    emucap_trace_ui_status=(*pJNIEnv)->CallIntMethod(pJNIEnv,nativeActivity,traceStatus);
     jmethodID controllerStatus=(*pJNIEnv)->GetMethodID(pJNIEnv,ClassNativeActivity,"emucapControllerStatus","()I");
     int status=(*pJNIEnv)->CallIntMethod(pJNIEnv,nativeActivity,controllerStatus);
     if(emucap_controller_connected && !(status&1)){
@@ -6769,9 +6789,15 @@ bool se_begin_menu_bar(){
   ImGuiContext* g = igGetCurrentContext();
   ImGuiStyle *style = igGetStyle();
   ImVec2 menu_bar_size={g->IO.DisplaySize.x, g->NextWindowData.MenuBarOffsetMinVal.y + SE_MENU_BAR_HEIGHT};
+  #ifdef SE_PLATFORM_ANDROID
+  menu_bar_size.y += EMUCAP_TRACE_ROW_HEIGHT;
+  #endif
   float y_off = (3+gui_state.menubar_hide_timer-se_time())*2.;
   if(y_off>0)y_off=0;
   if(gui_state.settings.always_show_menubar)y_off=0;
+  #ifdef SE_PLATFORM_ANDROID
+  y_off=0;
+  #endif
   y_off = y_off*menu_bar_size.y+style->DisplaySafeAreaPadding.y;
   if(y_off<-menu_bar_size.y)y_off=-menu_bar_size.y;
   float y_pos = g->Style.DisplaySafeAreaPadding.y - g->Style.FramePadding.y;
@@ -7434,7 +7460,29 @@ static void frame(void) {
     }
 
     igPopItemWidth();
-    
+#ifdef SE_PLATFORM_ANDROID
+    igSetCursorPos((ImVec2){4,SE_MENU_BAR_HEIGHT+3});
+    float available=igGetWindowWidth()-8;
+    float gap=4;
+    float trace_w=(available-gap*3)*0.40f;
+    float other_w=(available-gap*3-trace_w)/3.0f;
+    bool saving=(emucap_trace_ui_status&2)!=0;
+    bool recording=(emucap_trace_ui_status&1)!=0;
+    if(saving || (!recording && (!emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)))se_push_disabled();
+    if(recording)igPushStyleColorVec4(ImGuiCol_Button,(ImVec4){0.75f,0.14f,0.18f,1.0f});
+    if(se_button(saving?"Saving...":recording?"Stop & save":"Record",(ImVec2){trace_w,40}))emucap_android_trace_action(0);
+    if(recording)igPopStyleColor(1);
+    if(saving || (!recording && (!emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)))se_pop_disabled();
+    igSameLine(0,gap);
+    if(se_button("Analyze",(ImVec2){other_w,40}))emucap_android_trace_action(1);
+    igSameLine(0,gap);
+    if(!(emucap_trace_ui_status&4))se_push_disabled();
+    if(se_button("Share",(ImVec2){other_w,40}))emucap_android_trace_action(2);
+    if(!(emucap_trace_ui_status&4))se_pop_disabled();
+    igSameLine(0,gap);
+    if(se_button("Files",(ImVec2){other_w,40}))emucap_android_trace_action(3);
+#endif
+
     ImVec2 menu_p; igGetWindowPos(&menu_p);
     menu_height= igGetWindowHeight()+menu_p.y;
     se_end_menu_bar();

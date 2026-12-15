@@ -71,7 +71,17 @@ public class EnhancedNativeActivity extends NativeActivity {
     private Button emucapRecordButton;
     private Button emucapShareButton;
     private Button emucapAnalyzeButton;
-    private boolean emucapRecording;
+    private volatile boolean emucapRecording;
+    private volatile boolean emucapSaving;
+    private volatile boolean emucapHasExport;
+    public int emucapTraceStatus(){return (emucapRecording?1:0)|(emucapSaving?2:0)|(emucapHasExport?4:0);}
+    public void emucapTraceAction(int action){runOnUiThread(()->{
+        if(action==0 && emucapRecordButton!=null && emucapRecordButton.isEnabled())emucapRecordButton.performClick();
+        else if(action==1 && emucapAnalyzeButton!=null)emucapAnalyzeButton.performClick();
+        else if(action==2 && emucapHasExport && emucapShareButton!=null)emucapShareButton.performClick();
+        else if(action==3)emucapChooseFolder();
+        else if(action==4)emucapControllerOptions();
+    });}
     private volatile int emucapPadStatus;
     private String emucapPadName = "No controller";
     private boolean emucapAutoHide = true;
@@ -159,6 +169,7 @@ public class EnhancedNativeActivity extends NativeActivity {
             File raw=new File(emucapLastExport.getPath().substring(0,emucapLastExport.getPath().length()-3));
             if(raw.isFile())emucapLastTrace=raw;
             emucapShareButton.setVisibility(View.VISIBLE);
+            emucapHasExport=true;
         }
     }
 
@@ -460,7 +471,7 @@ public class EnhancedNativeActivity extends NativeActivity {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         position.bottomMargin = emucapDp(8);
         position.rightMargin = 0;
-        root.addView(controls, position);
+        // Native emulator toolbar now owns presentation; retain buttons as UI-thread action handlers.
 
         emucapRecordButton.setOnClickListener(v -> {
             if (!emucapRecording) {
@@ -482,6 +493,7 @@ public class EnhancedNativeActivity extends NativeActivity {
             }
             String stamp=new SimpleDateFormat("yyyy-MM-dd_HH-mm-ss-SSS",Locale.US).format(new Date());
             final File output=new File(traceDir,"EmuCap-GBA-"+stamp+".json");
+            emucapSaving=true;
             emucapRecordButton.setEnabled(false);
             emucapRecordButton.setText("Saving...");
             new Thread(()->{
@@ -493,9 +505,9 @@ public class EnhancedNativeActivity extends NativeActivity {
                 }
                 final File ready=packed;final Uri publicUri=published;final String notice=warning;
                 runOnUiThread(()->{
-                    emucapRecording=false;emucapRecordButton.setEnabled(true);emucapRecordButton.setText("● Trace");
+                    emucapRecording=false;emucapSaving=false;emucapRecordButton.setEnabled(true);emucapRecordButton.setText("● Trace");
                     if(success){
-                        emucapLastTrace=output;emucapLastExport=ready;emucapLastPublic=publicUri;
+                        emucapLastTrace=output;emucapLastExport=ready;emucapLastPublic=publicUri;emucapHasExport=true;
                         emucapShareButton.setVisibility(View.VISIBLE);
                         Toast.makeText(this,notice!=null?notice:publicUri!=null?"Saved in your EmuCap folder":"Saved privately. Choose export folder to save in Documents/EmuCap.",Toast.LENGTH_LONG).show();
                     }else Toast.makeText(this,"Could not save trace",Toast.LENGTH_LONG).show();
