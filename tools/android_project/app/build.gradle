@@ -17,8 +17,8 @@ android {
         applicationId = 'com.kasetheace.emucap'
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 44
-        versionName "v4.4-test-profiles"
+        versionCode 45
+        versionName "v4.5-unlock-tools"
         setProperty("archivesBaseName", applicationId + "-v" + versionCode)
         externalNativeBuild {
             cmake {

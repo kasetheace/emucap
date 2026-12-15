@@ -2782,6 +2782,44 @@ static const EmucapStep emucap_default_steps[]={
 };
 static EmucapStep emucap_steps[64];
 static int emucap_step_count=0,emucap_edit_step=0;
+static const char *emucap_unlock_notice="";
+static bool emucap_unlock_confirm=false;
+static bool emucap_is_aa_usa(){
+  if(!emu_state.rom_loaded||emu_state.system!=SYSTEM_GBA||core.gba.cart.rom_size!=0x1000000||!core.gba.mem.cart_rom)return false;
+  const uint8_t *rom=core.gba.mem.cart_rom;
+  if(memcmp(rom+0xac,"BDVE",4)||rom[0xbc]!=0)return false;
+  /* CRC32/ISO-HDLC, verified against the published USA cartridge checksum. */
+  uint32_t crc=0xffffffffu;
+  for(unsigned i=0;i<0x1000000;i++){
+    crc^=rom[i];
+    for(int b=0;b<8;b++)crc=(crc>>1)^((0u-(crc&1u))&0xedb88320u);
+  }
+  return (crc^0xffffffffu)==0x7d7306dfu;
+}
+static void emucap_unlock_extras(){
+  if(!emucap_is_aa_usa()){emucap_unlock_notice="Wrong ROM revision; nothing changed.";return;}
+  /* Backup existing battery save, and refuse to overwrite a previous backup.
+     Save state and save are not isolated: this is an explicit one-shot cheat. */
+  se_sync_save_to_disk();
+  char path[SB_FILE_PATH_SIZE+64];
+  int n=snprintf(path,sizeof(path),"%s.emucap-before-unlock.bak",emu_state.save_file_path);
+  if(n<0||n>=sizeof(path)){emucap_unlock_notice="Backup path too long.";return;}
+  FILE *in=fopen(emu_state.save_file_path,"rb");
+  if(!in){emucap_unlock_notice="Create a normal in-game save first.";return;}
+  FILE *out=fopen(path,"wbx");
+  if(!out){fclose(in);emucap_unlock_notice="Backup exists or cannot be created. Preserve it before retrying.";return;}
+  uint8_t buf[4096];size_t count;bool ok=true;
+  while((count=fread(buf,1,sizeof(buf),in))>0)if(fwrite(buf,1,count,out)!=count){ok=false;break;}
+  if(ferror(in))ok=false;
+  fclose(in);if(fclose(out))ok=false;
+  if(!ok){remove(path);emucap_unlock_notice="Backup failed; nothing changed.";return;}
+  /* USA CodeBreaker slide codes: 4 halfwords at byte stride 2 for
+     options and items, then two additional option halfwords. */
+  for(unsigned a=0x29f50;a<0x29f60;a++)core.gba.mem.wram0[a]=0xff;
+  for(unsigned a=0x29f70;a<0x29f74;a++)core.gba.mem.wram0[a]=0xff;
+  emucap_unlock_notice="Flags written once. Reopen the mode menu; unlocks not yet verified.";
+}
+
 static const char *emucap_profile="Input sweep";
 static void emucap_load_profile(int profile){
   static const EmucapStep idle[]={{0,60,"Idle"}};
@@ -2790,10 +2828,11 @@ static void emucap_load_profile(int profile){
   static const EmucapStep combo[]={{0,10,"Idle"},{2,2,"B"},{0,5,"Release"},{2,2,"B"},{0,5,"Release"},{2,2,"B"},{0,30,"Release"}};
   static const EmucapStep energy[]={{0,10,"Idle"},{256,120,"R hold"},{0,60,"R release"}};
   static const EmucapStep special[]={{0,10,"Idle"},{768,12,"L + R"},{0,60,"Release"}};
+  static const EmucapStep unlock[]={{0,30,"Title idle"},{512,4,"L"},{0,4,"Release"},{256,4,"R"},{0,4,"Release"},{64,4,"Up"},{0,4,"Release"},{128,4,"Down"},{0,4,"Release"},{512,4,"L"},{0,4,"Release"},{256,4,"R"},{0,4,"Release"},{32,4,"Left"},{0,4,"Release"},{16,4,"Right"},{0,4,"Release"},{256,4,"R"},{0,4,"Release"},{256,4,"R"},{0,4,"Release"},{16,4,"Right"},{0,30,"Release"}};
   const EmucapStep *src=emucap_default_steps;size_t n=sizeof(emucap_default_steps)/sizeof(*src);
   emucap_profile="Input sweep";
 #define EC_PROFILE(i,a,label) case i:src=a;n=sizeof(a)/sizeof(*src);emucap_profile=label;break
-  switch(profile){EC_PROFILE(1,idle,"Idle");EC_PROFILE(2,move,"Movement");EC_PROFILE(3,jump,"Jump and aerial input");EC_PROFILE(4,combo,"Repeated B");EC_PROFILE(5,energy,"R hold and release");EC_PROFILE(6,special,"L + R");}
+  switch(profile){EC_PROFILE(1,idle,"Idle");EC_PROFILE(2,move,"Movement");EC_PROFILE(3,jump,"Jump and aerial input");EC_PROFILE(4,combo,"Repeated B");EC_PROFILE(5,energy,"R hold and release");EC_PROFILE(6,special,"L + R");EC_PROFILE(7,unlock,"Title unlock (unverified)");}
 #undef EC_PROFILE
   memcpy(emucap_steps,src,n*sizeof(*src));emucap_step_count=(int)n;emucap_edit_step=0;
 }
@@ -7563,8 +7602,8 @@ static void frame(void) {
       if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
       if(!emucap_step_count)emucap_load_profile(0);
       if(igBeginCombo("Profile",emucap_profile,ImGuiComboFlags_None)){
-        const char *names[]={"Input sweep","Idle","Movement","Jump and aerial input","Repeated B","R hold and release","L + R"};
-        for(int i=0;i<7;i++)if(igSelectableBool(names[i],false,ImGuiSelectableFlags_None,(ImVec2){0,0}))emucap_load_profile(i);
+        const char *names[]={"Input sweep","Idle","Movement","Jump and aerial input","Repeated B","R hold and release","L + R","Title unlock (unverified)"};
+        for(int i=0;i<8;i++)if(igSelectableBool(names[i],false,ImGuiSelectableFlags_None,(ImVec2){0,0}))emucap_load_profile(i);
         igEndCombo();
       }
       se_text("Step %d / %d",emucap_edit_step+1,emucap_step_count);
@@ -7604,6 +7643,15 @@ static void frame(void) {
         se_text("Pressed %04X  Released %04X",w[0x3f6c]|w[0x3f6d]<<8,w[0x3b5c]|w[0x3b5d]<<8);
         se_text("Pressed copy %04X",w[0x3128]|w[0x3129]<<8);
       }
+      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
+      if(se_button("Unlock USA extras/items",(ImVec2){220,42})){emu_state.run_mode=SB_MODE_PAUSE;emucap_unlock_confirm=true;}
+      if(emucap_unlock_confirm){
+        se_text("Use at initialized mode menu. May change game save.");
+        if(se_button("Back up + apply",(ImVec2){220,36})){emucap_unlock_extras();emucap_unlock_confirm=false;}
+        if(se_button("Cancel unlock",(ImVec2){220,36}))emucap_unlock_confirm=false;
+      }
+      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
+      if(emucap_unlock_notice[0])se_text("%s",emucap_unlock_notice);
       if(se_button("Export folder",(ImVec2){220,42}))emucap_android_trace_action(3);
       if(se_button("Controller options",(ImVec2){220,42}))emucap_android_trace_action(4);
       if(se_button("Close",(ImVec2){220,42})){emucap_research_open=false;igCloseCurrentPopup();}
