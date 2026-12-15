@@ -2,7 +2,7 @@
  * EmuCap - bounded, opt-in GBA action tracing for Android.
  *
  * Hot path: one instruction hit counter / sampled ordered PC per instruction.
- * No file I/O, dynamic allocation or JNI calls on the emulator thread.
+ * Frame-boundary batches use buffered disk I/O; instruction hooks do not.
  * Outputs instruction coverage and frame-level RAM differences, NOT an
  * exhaustive bus-write trace or a reconstruction of the game's C source.
  */
@@ -19,13 +19,13 @@
 
 #define TRACE_PC_CAP 65536u
 #define TRACE_SAMPLE_CAP 262144u
-#define TRACE_CHANGE_CAP 262144u
-#define TRACE_BUTTON_CAP 32768u
+#define TRACE_CHANGE_CAP 8192u
+#define TRACE_BUTTON_CAP 1024u
 #define TRACE_FRAME_CAP 0u /* no automatic frame stop */
-#define TRACE_ANIM_CAP 262144u
+#define TRACE_ANIM_CAP 16384u
 #define TRACE_SAMPLE_PER_PRESS 4096u
-#define TRACE_VRAM_CAP 1024u
-#define TRACE_OAM_CAP 16384u
+#define TRACE_VRAM_CAP 2u
+#define TRACE_OAM_CAP 2u
 typedef struct { uint32_t frame; uint8_t bytes[32768]; } TraceVram;
 typedef struct { uint32_t frame, vram_index; uint16_t dispcnt; uint8_t oam[1024], palette[512]; } TraceOam;
 static TraceVram vram_snap[TRACE_VRAM_CAP];
@@ -36,7 +36,8 @@ static bool have_vram;
 static uint32_t active_vram_index;
 static void write_hex(FILE *fp, const uint8_t *p, size_t n) {
     static const char digits[]="0123456789abcdef";
-    for(size_t i=0;i<n;i++){ fputc(digits[p[i]>>4],fp); fputc(digits[p[i]&15],fp); }
+    char buf[4096];
+    while(n) {size_t k=n>2048?2048:n; for(size_t i=0;i<k;i++){buf[2*i]=digits[p[i]>>4];buf[2*i+1]=digits[p[i]&15];} fwrite(buf,2,k,fp);p+=k;n-=k;}
 }
 
 typedef struct {
@@ -74,12 +75,12 @@ static uint32_t anim_count, anim_overflow;
  * recovered Actor_Update call path. This is not the animation VM record.
  * Restrict this game-specific hook to the expected cartridge header. */
 #define TRACE_ACTOR_SIZE 238u
-#define TRACE_ACTOR_CAP 65536u
+#define TRACE_ACTOR_CAP 4096u
 typedef struct { uint32_t frame, base, caller; uint8_t bytes[TRACE_ACTOR_SIZE]; } TraceActor;
 static TraceActor actor_snap[TRACE_ACTOR_CAP];
 static uint32_t actor_count, actor_overflow;
 static bool aa_header_candidate;
-#define TRACE_WRITE_CAP 1048576u
+#define TRACE_WRITE_CAP 262144u
 typedef struct { uint32_t frame, pc, opcode, address, before, after; uint8_t width, thumb; } TraceWrite;
 static TraceWrite writes[TRACE_WRITE_CAP];
 static uint32_t write_count;
@@ -105,6 +106,7 @@ static uint64_t rom_fingerprint;
 static uint32_t rom_bytes;
 static bool rom_hashed;
 static uint32_t pc_overflow, change_overflow, button_overflow;
+static uint64_t sample_overflow;
 typedef struct { FILE *fp; uint64_t total; } TraceSpool;
 static bool spool_error;
 static TraceSpool spool_buttons;
@@ -134,6 +136,7 @@ static bool open_spool(TraceSpool *s,const char *dir,const char *tag) {
         unlink(path); /* private anonymous file, removed automatically on close */
         s->fp=fdopen(fd,"w+b");
         if(!s->fp)close(fd);
+        else setvbuf(s->fp,NULL,_IOFBF,256u*1024u);
     }
     free(path);
     return s->fp!=NULL;
@@ -149,7 +152,7 @@ static void flush_spool(TraceSpool *s,void *data,size_t size,uint32_t *count) {
     if(!*count || spool_error)return;
     size_t written=fwrite(data,size,*count,s->fp);
     s->total+=written;
-    if(written!=*count || fflush(s->fp)!=0) {spool_error=true;return;}
+    if(written!=*count || ferror(s->fp)) {spool_error=true;return;}
     *count=0;
 }
 static void flush_spools(void) {
@@ -165,14 +168,14 @@ static void flush_spools(void) {
 static bool prepare_spools(void) {
     flush_spools();
     if(spool_error)return false;
-    if(fseek(spool_buttons.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_samples.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_changes.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_anim.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_actor_snap.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_writes.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_vram_snap.fp,0,SEEK_SET)!=0)return false;
-    if(fseek(spool_oam_snap.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_buttons.fp)!=0 || fseek(spool_buttons.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_samples.fp)!=0 || fseek(spool_samples.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_changes.fp)!=0 || fseek(spool_changes.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_anim.fp)!=0 || fseek(spool_anim.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_actor_snap.fp)!=0 || fseek(spool_actor_snap.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_writes.fp)!=0 || fseek(spool_writes.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_vram_snap.fp)!=0 || fseek(spool_vram_snap.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_oam_snap.fp)!=0 || fseek(spool_oam_snap.fp,0,SEEK_SET)!=0)return false;
     return true;
 }
 
@@ -275,7 +278,7 @@ void emucap_trace_on_instruction(uint32_t address, uint32_t opcode, uint8_t thum
             sample->frame = frame_count;
             sample->button_event = current_button_event;
             sample->thumb = thumb;
-        }
+        } else sample_overflow++;
         remaining_sample--;
     }
 
@@ -313,6 +316,7 @@ static void trace_diff_ram(const uint8_t *curr, uint8_t *prev,
                            uint32_t size, uint32_t base) {
     unsigned captured_this_frame = 0;
     for (uint32_t i = 0; i < size; ++i) {
+        if ((i&63u)==0 && size-i>=64u && memcmp(curr+i,prev+i,64)==0) {i+=63;continue;}
         if (curr[i] != prev[i]) {
             if (captured_this_frame < 32u && change_count < TRACE_CHANGE_CAP) {
                 TraceChange *change = &changes[change_count++];
@@ -401,7 +405,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject
     remaining_sample = 0;
     last_keys = 0x03ffu;
     have_ram_baseline = false;
-    write_count=0; write_overflow=0;
+    write_count=0; write_overflow=0; sample_overflow=0;
     actor_count=actor_overflow=0; aa_header_candidate=false;
     have_vram=false; active_vram_index=UINT32_MAX;
     vram_count=oam_count=vram_overflow=oam_overflow=0;
@@ -430,6 +434,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
     fprintf(fp, "  \"pc_overflow\": %u,\n  \"ram_change_overflow\": %u,\n  \"button_overflow\": %u,\n",
             pc_overflow, change_overflow, button_overflow);
     fprintf(fp,"  \"actor_capture_note\":\"Candidate BDVE v0 header; snapshots at Actor_UpdateSprite entry after movement/collision. Player role inferred only from prior story-mode address; exact revision and hook require validation.\",\n");
+    fprintf(fp,"  \"sample_overflow\":%llu,\n",(unsigned long long)sample_overflow);
     fprintf(fp, "  \"keyinput_note\": \"GBA key register, active low; 0 means pressed\",\n");
     fprintf(fp, "  \"ram_note\": \"Changes are frame-to-frame samples, max 32 bytes per RAM region per frame\",\n");
     fprintf(fp, "  \"pc_note\": \"Canonical ROM bus addresses; executed code outside ROM omitted from pc_coverage\",\n");
