@@ -17,8 +17,8 @@ android {
         applicationId = 'com.kasetheace.emucap'
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 48
-        versionName "v4.8-backgrounds"
+        versionCode 49
+        versionName "v4.9-physics"
         setProperty("archivesBaseName", applicationId + "-v" + versionCode)
         externalNativeBuild {
             cmake {
