@@ -1,0 +1,46 @@
+name: EmuCap native recorder validation
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compile and run native recorder (no APK)
+        run: |
+          cc -std=gnu11 -O1 -g -Wall -Wextra -DSE_PLATFORM_ANDROID -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" src/emucap_trace.c tests/emucap_native_smoke.c -o /tmp/emucap-smoke
+          /tmp/emucap-smoke
+      - name: Verify exported trace
+        run: |
+          python3 - <<'PY'
+          import json
+          t=json.load(open('/tmp/emucap-smoke.json'))
+          assert t['frames']==3
+          assert [r['event'] for r in t['button_changes']]==[1,2]
+          assert len(t['memory_writes'])==1
+          assert t['memory_writes'][0]['after']==70
+          assert len(t['actor_snapshots'])==1
+          assert len(bytes.fromhex(t['actor_snapshots'][0]['hex']))==238
+          assert len(t['obj_vram_snapshots'])==2
+          assert [r['vram_index'] for r in t['oam_frames']]==[0,1,1]
+          assert all(len(bytes.fromhex(r['hex']))==32768 for r in t['obj_vram_snapshots'])
+          assert t['instruction_samples'][0]['button_event']==1
+          assert all(v==0 for k,v in t.items() if k.endswith('_overflow'))
+          print('Native capture/export smoke checks passed')
+          PY
+      - name: Check viewer JavaScript
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          h=Path('tools/android_project/app/src/main/assets/emucap_trace_viewer.html').read_text()
+          Path('/tmp/emucap-viewer.js').write_text(re.search(r'<script>(.*?)</script>',h,re.S).group(1))
+          PY
+          node --check /tmp/emucap-viewer.js
