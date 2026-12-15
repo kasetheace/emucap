@@ -502,7 +502,11 @@ typedef struct {
 #define SE_THEME_BLACK 2
 #define SE_THEME_CUSTOM 3
 
+#ifdef SE_PLATFORM_ANDROID
+#define SE_MENU_BAR_HEIGHT 44
+#else
 #define SE_MENU_BAR_HEIGHT 25
+#endif
 #define SE_MENU_BAR_BUTTON_WIDTH 30
 #define SE_MENU_BAR_BUTTON_HEIGHT (SE_MENU_BAR_HEIGHT-2)
 #define SE_TOGGLE_WIDTH 35
@@ -6088,6 +6092,24 @@ void se_draw_save_states(bool cloud){
 void se_draw_menu_panel(){
   ImGuiStyle *style = igGetStyle();
   int win_w = igGetWindowContentRegionWidth();
+  bool mobile_menu = gui_state.ui_type == SE_UI_ANDROID;
+  static int mobile_page = 0;
+  if(mobile_menu){
+    const char *pages[]={"Save states","Display & UI","Controls","Files & cheats","Online services","Advanced"};
+    se_text("EmuCap settings");
+    float bw=(win_w-12)*0.5f;
+    for(int i=0;i<6;i++){
+      if(i%2)igSameLine(0,8);
+      if(i==mobile_page)igPushStyleColorVec4(ImGuiCol_Button,style->Colors[ImGuiCol_ButtonActive]);
+      bool selected=se_button(pages[i],(ImVec2){bw,42});
+      if(i==mobile_page)igPopStyleColor(1);
+      if(selected)mobile_page=i;
+    }
+    if(se_button("Close settings",(ImVec2){win_w,38})){gui_state.sidebar_open=false;return;}
+    igSeparator();
+  }
+
+  if(!mobile_menu || mobile_page==0){
   se_section(ICON_FK_FLOPPY_O " Save States");
   if(gui_state.settings.hardcore_mode&&gui_state.ra_logged_in)se_text("Disabled in Hardcore Mode");
   else{
@@ -6107,6 +6129,8 @@ void se_draw_menu_panel(){
       se_draw_save_states(false);
     }
   }
+  }
+  if(!mobile_menu || mobile_page==4){
   se_section(ICON_FK_CLOUD " Google Drive");
   if (!cloud_state.drive){
     bool pending_login = cloud_drive_pending_login();
@@ -6155,6 +6179,8 @@ void se_draw_menu_panel(){
     igEndGroup();
   }
 
+  }
+  if(!mobile_menu || mobile_page==3){
   if(emu_state.system==SYSTEM_NDS || emu_state.system == SYSTEM_GBA || emu_state.system == SYSTEM_GB){
     se_section(ICON_FK_KEY " Action Replay Codes");
     if(gui_state.settings.hardcore_mode&&gui_state.ra_logged_in) se_text("Disabled in Hardcore Mode");
@@ -6219,6 +6245,8 @@ void se_draw_menu_panel(){
       }
     }
   }
+  }
+  if(!mobile_menu || mobile_page==4){
   #ifdef ENABLE_RETRO_ACHIEVEMENTS
   se_section(ICON_FK_TROPHY " RetroAchievements");
   const rc_client_user_t* user = rc_client_get_user_info(retro_achievements_get_client());
@@ -6366,6 +6394,8 @@ void se_draw_menu_panel(){
   }
   igPopID();
   #endif
+  }
+  if(!mobile_menu || mobile_page==3){
   {
     se_bios_info_t * info = &gui_state.bios_info;
     if(emu_state.rom_loaded){
@@ -6408,6 +6438,8 @@ void se_draw_menu_panel(){
       }
     }
   }
+  }
+  if(!mobile_menu || mobile_page==1){
   se_section(ICON_FK_TEXT_HEIGHT " GUI");
   se_text("Language");igSameLine(SE_FIELD_INDENT,0);
   igPushItemWidth(-1);
@@ -6514,7 +6546,7 @@ void se_draw_menu_panel(){
     if(curr_slider_scale<0)curr_slider_scale = gui_state.settings.gui_scale_factor;
     float last_slider_scale = curr_slider_scale; 
     igPushItemWidth(-1);
-    se_slider_float("##GUI Scale",&curr_slider_scale,0.5,2.5,"Scale: %0.2fx");
+    se_slider_float("##GUI Scale",&curr_slider_scale,mobile_menu?1.0f:0.5f,2.5,"Scale: %0.2fx");
     igPopItemWidth();
     // Changing the GUI scale factor requires reseting the entire GUI, so wait for a little over
     // a second after the user stops making changes to set the new scale factor
@@ -6607,6 +6639,8 @@ void se_draw_menu_panel(){
   igSameLine(0,2);
   if(se_button(ICON_FK_REPEAT,(ImVec2){20,20}))se_reset_default_gb_palette();
 
+  }
+  if(!mobile_menu || mobile_page==2){
   se_draw_touch_controls_settings();
 
   if(gui_state.ui_type!=SE_UI_ANDROID&&gui_state.ui_type!=SE_UI_IOS){
@@ -6628,6 +6662,8 @@ void se_draw_menu_panel(){
   #if defined( USE_SDL) ||defined(SE_PLATFORM_ANDROID)
   se_draw_controller_config(&gui_state);
   #endif
+  }
+  if(!mobile_menu || mobile_page==5){
   if(gui_state.ui_type==SE_UI_DESKTOP){
     se_section(ICON_FK_CODE_FORK " Additional Search Paths");
     se_input_path("Save File/State Path", gui_state.paths.save,ImGuiInputTextFlags_None);
@@ -6693,6 +6729,7 @@ void se_draw_menu_panel(){
   }
   if (!enable_download_cache)se_pop_disabled();
 
+  }
   float bottom_padding =0;
   #ifdef SE_PLATFORM_IOS
   se_ios_get_safe_ui_padding(NULL,&bottom_padding,NULL,NULL);
@@ -7407,12 +7444,14 @@ static void frame(void) {
         ++desc;
       }
     }
-    gui_state.single_panel_mode = scaled_screen_width-sidebar_w*2<0;
+    bool mobile_full_menu = gui_state.ui_type==SE_UI_ANDROID && gui_state.sidebar_open;
+    gui_state.single_panel_mode = mobile_full_menu || scaled_screen_width-sidebar_w*2<0;
     bool draw_sidebars_over_screen = scaled_screen_width-sidebar_w*num_sidebars_open<sidebar_w*0.5;
+    if(mobile_full_menu)draw_sidebars_over_screen=true;
     if(draw_sidebars_over_screen){
-      sidebar_w = scaled_screen_width/num_sidebars_open;
+      sidebar_w = mobile_full_menu ? scaled_screen_width : scaled_screen_width/num_sidebars_open;
       ImVec4 window_bg = style->Colors[ImGuiCol_WindowBg];
-      window_bg.w = SE_TRANSPARENT_BG_ALPHA; 
+      window_bg.w = mobile_full_menu ? 1.0f : SE_TRANSPARENT_BG_ALPHA; 
       igPushStyleColorVec4(ImGuiCol_WindowBg, window_bg);
     }
     screen_x = left_padding;
@@ -7733,7 +7772,16 @@ void se_load_settings(){
       gui_state.settings.settings_file_version = 4;
       gui_state.settings.auto_save_state_enable = true;
     }
+    if(gui_state.settings.settings_file_version<5 && gui_state.ui_type==SE_UI_ANDROID){
+      gui_state.settings.settings_file_version=5;
+      gui_state.settings.gui_scale_factor=1.0f;
+      gui_state.settings.show_screen_bezel=false;
+      gui_state.settings.touch_controls_opacity=0.85f;
+      gui_state.settings.auto_hide_touch_controls=false;
+      gui_state.settings.always_show_menubar=true;
+    }
     if(gui_state.settings.gui_scale_factor<0.5)gui_state.settings.gui_scale_factor=1.0;
+    if(gui_state.ui_type==SE_UI_ANDROID && gui_state.settings.gui_scale_factor<1.0f)gui_state.settings.gui_scale_factor=1.0f;
     if(gui_state.settings.gui_scale_factor>4.0)gui_state.settings.gui_scale_factor=1.0;
 
     if(gui_state.settings.custom_font_scale<0.5)gui_state.settings.custom_font_scale=1.0;

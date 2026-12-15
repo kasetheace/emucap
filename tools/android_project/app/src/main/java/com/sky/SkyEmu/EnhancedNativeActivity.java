@@ -74,7 +74,7 @@ public class EnhancedNativeActivity extends NativeActivity {
     public float getDPIScale(){
         DisplayMetrics metrics = getResources().getDisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
-        return metrics.xdpi/120.0f;
+        return metrics.density * 1.20f;
     }
     public static String getLanguage() {
         return Locale.getDefault().toString();
@@ -329,29 +329,32 @@ public class EnhancedNativeActivity extends NativeActivity {
         emucapRecordButton = new Button(this);
         emucapRecordButton.setText("● Trace");
         emucapRecordButton.setAllCaps(false);
-        emucapRecordButton.setTextSize(12);
+        emucapRecordButton.setTextSize(16);
+        emucapRecordButton.setMinHeight(emucapDp(48));
         emucapRecordButton.setFocusable(false);
         controls.addView(emucapRecordButton);
 
         emucapShareButton = new Button(this);
         emucapShareButton.setText("Share");
-        emucapShareButton.setTextSize(12);
+        emucapShareButton.setTextSize(16);
+        emucapShareButton.setMinHeight(emucapDp(48));
         emucapShareButton.setAllCaps(false);
         emucapShareButton.setFocusable(false);
         emucapShareButton.setVisibility(View.GONE);
         controls.addView(emucapShareButton);
         emucapAnalyzeButton = new Button(this);
         emucapAnalyzeButton.setText("Analyze");
-        emucapAnalyzeButton.setTextSize(12);
+        emucapAnalyzeButton.setTextSize(16);
+        emucapAnalyzeButton.setMinHeight(emucapDp(48));
         emucapAnalyzeButton.setAllCaps(false);
         emucapAnalyzeButton.setFocusable(false);
         controls.addView(emucapAnalyzeButton);
 
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP | Gravity.RIGHT);
-        position.topMargin = emucapDp(6);
-        position.rightMargin = emucapDp(6);
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        position.bottomMargin = emucapDp(8);
+        position.rightMargin = 0;
         root.addView(controls, position);
 
         emucapRecordButton.setOnClickListener(v -> {
