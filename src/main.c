@@ -2771,6 +2771,33 @@ se_lcd_info_t se_get_lcd_info(){
     .gamma = 2.2
   };
 }
+#ifdef SE_PLATFORM_ANDROID
+static int emucap_trace_ui_status=0;
+static void emucap_android_trace_action(int action);
+typedef struct {uint16_t mask,frames;const char *label;} EmucapStep;
+static const EmucapStep emucap_steps[]={
+ {0,10,"Idle"},{1,1,"A press"},{1,12,"A hold"},{0,6,"A release"},
+ {2,1,"B press"},{2,12,"B hold"},{0,8,"B release"},{66,10,"Up + B"},
+ {0,8,"Release"},{256,45,"R hold"},{0,8,"R release"},{512,12,"L hold"},{0,8,"Release all"}
+};
+static int emucap_script_state=0,emucap_script_step=0,emucap_script_elapsed=0;
+static double emucap_script_start_time=0;
+static bool emucap_research_open=false;
+static const int emucap_keys[10]={SE_KEY_A,SE_KEY_B,SE_KEY_SELECT,SE_KEY_START,SE_KEY_RIGHT,SE_KEY_LEFT,SE_KEY_UP,SE_KEY_DOWN,SE_KEY_R,SE_KEY_L};
+static void emucap_script_begin(){
+  if(emucap_script_state || (emucap_trace_ui_status&3) || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)return;
+  emucap_script_step=emucap_script_elapsed=0;
+  emucap_script_state=1;
+  emucap_script_start_time=se_time();
+  emu_state.run_mode=SB_MODE_PAUSE;
+  emucap_android_trace_action(0);
+}
+static void emucap_script_stop(){
+  emu_state.run_mode=SB_MODE_PAUSE;
+  emucap_script_state=0;
+  if((emucap_trace_ui_status&3)==1)emucap_android_trace_action(0);
+}
+#endif
 static void se_emulate_single_frame(){
   if(emu_state.system == SYSTEM_GB){
     if(gui_state.test_runner_mode){
@@ -2786,7 +2813,28 @@ static void se_emulate_single_frame(){
     }
     sb_tick(&emu_state,&core.gb, &scratch.gb);
   }
-  else if(emu_state.system == SYSTEM_GBA)gba_tick(&emu_state, &core.gba, &scratch.gba);
+  else if(emu_state.system == SYSTEM_GBA){
+#ifdef SE_PLATFORM_ANDROID
+    if(emucap_script_state==2){
+      const EmucapStep *step=&emucap_steps[emucap_script_step];
+      for(int i=0;i<10;i++)emu_state.joy.inputs[emucap_keys[i]]=(step->mask>>i)&1;
+      emu_state.render_frame=true;
+      emu_state.screen_ghosting_strength=0;
+    }
+#endif
+    gba_tick(&emu_state, &core.gba, &scratch.gba);
+#ifdef SE_PLATFORM_ANDROID
+    if(emucap_script_state==2){
+      emucap_trace_research_frame(scratch.gba.framebuffer,core.gba.mem.wram1,emucap_script_step,emucap_script_elapsed);
+      if(++emucap_script_elapsed>=emucap_steps[emucap_script_step].frames){
+        emucap_script_elapsed=0;
+        if(++emucap_script_step>=sizeof(emucap_steps)/sizeof(emucap_steps[0])){
+          emucap_script_stop();
+        }
+      }
+    }
+#endif
+  }
   else if(emu_state.system == SYSTEM_NDS)nds_tick(&emu_state, &core.nds, &scratch.nds);
 
 #ifdef ENABLE_RETRO_ACHIEVEMENTS
@@ -4534,7 +4582,6 @@ void se_boxed_image_triple_label(const char * first_label, const char* second_la
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO,     TAG, __VA_ARGS__)
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG,    TAG, __VA_ARGS__)
 
-static int emucap_trace_ui_status=0;
 static void emucap_android_trace_action(int action){
   ANativeActivity* activity=(ANativeActivity*)sapp_android_get_native_activity();
   JNIEnv* env=NULL;
@@ -5447,6 +5494,16 @@ void se_update_auto_save_state(){
   se_save_state_to_disk_raw(&auto_save_state,save_state_path);
 }
 void se_update_frame() {
+#ifdef SE_PLATFORM_ANDROID
+  if(emucap_script_state==1){
+    if((emucap_trace_ui_status&3)==1)emucap_script_state=2;
+    else {emu_state.run_mode=SB_MODE_PAUSE;if(se_time()-emucap_script_start_time>5.0)emucap_script_state=0;}
+  }
+  if(emucap_script_state==2){
+    if((emucap_trace_ui_status&3)!=1 || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)emucap_script_stop();
+    else{emu_state.run_mode=SB_MODE_RUN;emu_state.step_frames=1;}
+  }
+#endif
   #ifdef ENABLE_HTTP_CONTROL_SERVER
   hcs_update(gui_state.settings.http_control_server_enable,gui_state.settings.http_control_server_port,se_hcs_callback);
   if(gui_state.settings.http_control_server_enable){
@@ -7480,7 +7537,33 @@ static void frame(void) {
     if(se_button("Share",(ImVec2){other_w,40}))emucap_android_trace_action(2);
     if(!(emucap_trace_ui_status&4))se_pop_disabled();
     igSameLine(0,gap);
-    if(se_button("Files",(ImVec2){other_w,40}))emucap_android_trace_action(3);
+    if(se_button("Lab",(ImVec2){other_w,40}))emucap_research_open=!emucap_research_open;
+    if(emucap_research_open)igOpenPopup("EmuCap Research",ImGuiPopupFlags_None);
+    if(igBeginPopup("EmuCap Research",ImGuiWindowFlags_None)){
+      se_text("Research tools");
+      bool ready=emu_state.rom_loaded && emu_state.system==SYSTEM_GBA;
+      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_push_disabled();
+      if(se_button("Run input test",(ImVec2){220,42})){emucap_script_begin();emucap_research_open=false;igCloseCurrentPopup();}
+      if(!ready || emucap_script_state || (emucap_trace_ui_status&3))se_pop_disabled();
+      if(emucap_script_state){
+        se_text("Test step %d / %d",emucap_script_step+1,(int)(sizeof(emucap_steps)/sizeof(emucap_steps[0])));
+        if(se_button("Cancel test",(ImVec2){220,42}))emucap_script_stop();
+      }
+      if(!ready || emucap_script_state)se_push_disabled();
+      if(se_button("Advance one frame",(ImVec2){220,42})){emu_state.run_mode=SB_MODE_STEP;emu_state.step_frames=1;emucap_research_open=false;igCloseCurrentPopup();}
+      if(!ready || emucap_script_state)se_pop_disabled();
+      if(ready){
+        const uint8_t *w=core.gba.mem.wram1;
+        se_text("AA input watches (USA v0 candidates)");
+        se_text("Held %04X  Previous %04X",w[0x3100]|w[0x3101]<<8,w[0x3f14]|w[0x3f15]<<8);
+        se_text("Pressed %04X  Released %04X",w[0x3f6c]|w[0x3f6d]<<8,w[0x3b5c]|w[0x3b5d]<<8);
+        se_text("Pressed copy %04X",w[0x3128]|w[0x3129]<<8);
+      }
+      if(se_button("Export folder",(ImVec2){220,42}))emucap_android_trace_action(3);
+      if(se_button("Controller options",(ImVec2){220,42}))emucap_android_trace_action(4);
+      if(se_button("Close",(ImVec2){220,42})){emucap_research_open=false;igCloseCurrentPopup();}
+      igEndPopup();
+    }else emucap_research_open=false;
 #endif
 
     ImVec2 menu_p; igGetWindowPos(&menu_p);

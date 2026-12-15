@@ -65,6 +65,7 @@ public class TraceViewerActivity extends Activity {
                 Intent choose = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 choose.setType("*/*");
                 choose.addCategory(Intent.CATEGORY_OPENABLE);
+                choose.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE);
                 choose.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                 try {
                     startActivityForResult(choose, FILE_REQUEST);
@@ -153,8 +154,8 @@ public class TraceViewerActivity extends Activity {
 
     /** Bounded prefix preview of recorder-formatted JSON. No graphics payloads retained. */
     private JSONObject streamPreview(File file) throws Exception {
-        String[] keys={"pc_coverage","button_changes","ram_changes","instruction_samples","animation_events","actor_snapshots","memory_writes","obj_vram_snapshots","oam_frames"};
-        int[] caps={65536,2000,20000,20000,3000,3000,20000,0,0};
+        String[] keys={"pc_coverage","button_changes","ram_changes","instruction_samples","animation_events","actor_snapshots","memory_writes","obj_vram_snapshots","oam_frames","research_frames"};
+        int[] caps={65536,2000,20000,20000,3000,3000,20000,16,16,16};
         JSONObject result=new JSONObject(),counts=new JSONObject();
         result.put("preview",true);result.put("preview_counts",counts);
         for(String key:keys){result.put(key,new JSONArray());counts.put(key,0L);}

@@ -117,7 +117,11 @@ static TraceSpool spool_actor_snap;
 static TraceSpool spool_writes;
 static TraceSpool spool_vram_snap;
 static TraceSpool spool_oam_snap;
+static TraceSpool spool_research;
+typedef struct {uint32_t frame,step,elapsed;uint16_t watch[5];uint8_t rgb565[240*160*2];} TraceResearch;
 static void close_spools(void) {
+    if(spool_research.fp)fclose(spool_research.fp);
+    spool_research=(TraceSpool){0};
     if(spool_buttons.fp) fclose(spool_buttons.fp); spool_buttons=(TraceSpool){0};
     if(spool_samples.fp) fclose(spool_samples.fp); spool_samples=(TraceSpool){0};
     if(spool_changes.fp) fclose(spool_changes.fp); spool_changes=(TraceSpool){0};
@@ -143,7 +147,7 @@ static bool open_spool(TraceSpool *s,const char *dir,const char *tag) {
 }
 static bool open_spools(const char *dir) {
     close_spools();
-    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap"))) {
+    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research"))) {
         close_spools();return false;
     }
     spool_error=false;return true;
@@ -176,6 +180,7 @@ static bool prepare_spools(void) {
     if(fflush(spool_writes.fp)!=0 || fseek(spool_writes.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_vram_snap.fp)!=0 || fseek(spool_vram_snap.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_oam_snap.fp)!=0 || fseek(spool_oam_snap.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_research.fp)!=0 || fseek(spool_research.fp,0,SEEK_SET)!=0)return false;
     return true;
 }
 
@@ -383,6 +388,21 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
     trace_leave();
 }
 
+void emucap_trace_research_frame(const uint8_t *rgba,const uint8_t *iwram,uint32_t step,uint32_t elapsed){
+    if(!trace_enter())return;
+    TraceResearch row={0};
+    row.frame=frame_count?frame_count-1:0;row.step=step;row.elapsed=elapsed;
+    const uint16_t offsets[]={0x3100,0x3f14,0x3f6c,0x3b5c,0x3128};
+    for(int i=0;i<5;i++)row.watch[i]=iwram[offsets[i]]|(iwram[offsets[i]+1]<<8);
+    for(unsigned i=0;i<240u*160u;i++){
+      uint16_t p=((rgba[i*4]>>3)<<11)|((rgba[i*4+1]>>2)<<5)|(rgba[i*4+2]>>3);
+      row.rgb565[i*2]=p&255;row.rgb565[i*2+1]=p>>8;
+    }
+    if(fwrite(&row,sizeof(row),1,spool_research.fp)!=1){spool_error=true;atomic_store_explicit(&recording,false,memory_order_release);}
+    else spool_research.total++;
+    trace_leave();
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject obj, jstring directory) {
     (void)obj;
@@ -528,6 +548,14 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
         write_hex(fp,s->oam,1024); fputs("\",\"palette_hex\":\"",fp);
         write_hex(fp,s->palette,512); fprintf(fp,"\"}%s\n",i+1<spool_oam_snap.total?",":"");
     
+    }
+    fprintf(fp,"  ],\n  \"research_frames\":[\n");
+    for(uint64_t i=0;i<spool_research.total;i++){
+      TraceResearch row;
+      if(fread(&row,sizeof(row),1,spool_research.fp)!=1){spool_error=true;break;}
+      fprintf(fp,"    {\"frame\":%u,\"step\":%u,\"elapsed\":%u,\"held\":%u,\"previous\":%u,\"pressed\":%u,\"released\":%u,\"pressed_copy\":%u,\"rgb565\":\"",row.frame,row.step,row.elapsed,row.watch[0],row.watch[1],row.watch[2],row.watch[3],row.watch[4]);
+      write_hex(fp,row.rgb565,sizeof(row.rgb565));
+      fprintf(fp,"\"}%s\n",i+1<spool_research.total?",":"");
     }
     fprintf(fp,"  ]\n}\n");
     bool success = ferror(fp) == 0 && !spool_error;
