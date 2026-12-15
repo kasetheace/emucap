@@ -68,6 +68,14 @@ typedef struct {
 typedef struct { uint32_t frame, pc, lr, r[4], cursor; uint16_t keys, countdown; uint8_t clip, rate; } TraceAnim;
 static TraceAnim anim[TRACE_ANIM_CAP];
 static uint32_t anim_count, anim_overflow;
+#define TRACE_WRITE_CAP 1048576u
+typedef struct { uint32_t frame, pc, opcode, address, before, after; uint8_t width, thumb; } TraceWrite;
+static TraceWrite writes[TRACE_WRITE_CAP];
+static uint32_t write_count;
+static uint64_t write_overflow;
+static uint32_t writer_pc, writer_opcode;
+static uint8_t writer_thumb;
+static bool writer_valid;
 static atomic_bool recording = ATOMIC_VAR_INIT(false);
 static atomic_uint in_callback = ATOMIC_VAR_INIT(0);
 static TracePc pc_hits[TRACE_PC_CAP];
@@ -107,6 +115,23 @@ static void trace_quiesce(void) {
     }
 }
 
+/* Context survives multi-phase CPU operations but is only active inside CPU execution. */
+static bool cpu_scope;
+void emucap_trace_cpu_scope(uint8_t active) { cpu_scope=active!=0; }
+void emucap_trace_writer_context(uint32_t pc,uint32_t opcode,uint8_t thumb) {
+    writer_pc=pc; writer_opcode=opcode; writer_thumb=thumb; writer_valid=true;
+}
+void emucap_trace_on_write(uint32_t address,uint32_t before,uint32_t after,uint8_t width) {
+    if(!cpu_scope || !writer_valid || !trace_enter()) return;
+    if(before!=after) {
+        if(write_count<TRACE_WRITE_CAP) {
+            TraceWrite *w=&writes[write_count++];
+            w->frame=frame_count; w->pc=writer_pc; w->opcode=writer_opcode;
+            w->address=address; w->before=before; w->after=after; w->width=width; w->thumb=writer_thumb;
+        } else write_overflow++;
+    }
+    trace_leave();
+}
 void emucap_trace_on_keys(uint16_t active_low_keyinput) {
     if (!trace_enter()) return;
     active_low_keyinput &= 0x03ffu;
@@ -266,6 +291,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject
     remaining_sample = 0;
     last_keys = 0x03ffu;
     have_ram_baseline = false;
+    write_count=0; write_overflow=0;
     have_vram=false; active_vram_index=UINT32_MAX;
     vram_count=oam_count=vram_overflow=oam_overflow=0;
     atomic_store_explicit(&recording, true, memory_order_release);
@@ -327,6 +353,11 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
                 changes[i].frame, changes[i].address,
                 changes[i].before, changes[i].after,
                 i + 1 < change_count ? "," : "");
+    fprintf(fp,"  ],\n  \"write_overflow\":%llu,\n  \"memory_writes\":[\n",(unsigned long long)write_overflow);
+    for(uint32_t i=0;i<write_count;i++){
+        TraceWrite *w=&writes[i];
+        fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"opcode\":\"0x%08x\",\"address\":\"0x%08x\",\"before\":%u,\"after\":%u,\"width\":%u,\"thumb\":%s}%s\n",w->frame,w->pc,w->opcode,w->address,w->before,w->after,w->width,w->thumb?"true":"false",i+1<write_count?",":"");
+    }
     fprintf(fp,"  ],\n  \"vram_overflow\":%u,\n  \"oam_overflow\":%u,\n  \"obj_vram_snapshots\":[\n",vram_overflow,oam_overflow);
     for(uint32_t i=0;i<vram_count;i++){
         fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"hex\":\"",vram_snap[i].frame,i);

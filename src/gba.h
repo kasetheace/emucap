@@ -1189,6 +1189,12 @@ static FORCE_INLINE void gba_store32(gba_t*gba, unsigned baddr, uint32_t data){
     }
   }
   uint32_t *val=gba_dword_lookup(gba,baddr,GBA_REQ_WRITE|GBA_REQ_4B);
+#ifdef SE_PLATFORM_ANDROID
+  if((baddr>>24)==2u || (baddr>>24)==3u) {
+    uint32_t canonical=(baddr&0xff000000u)| (baddr & ((baddr>>24)==2u?0x3ffffu:0x7fffu));
+    emucap_trace_on_write(canonical&~3u, *val, data&0xffffffffu, 4);
+  }
+#endif
   *val= data;
 }
 static FORCE_INLINE void gba_store16(gba_t*gba, unsigned baddr, uint32_t data){
@@ -1210,6 +1216,12 @@ static FORCE_INLINE void gba_store16(gba_t*gba, unsigned baddr, uint32_t data){
   }
   uint32_t* val = gba_dword_lookup(gba,baddr,GBA_REQ_WRITE|GBA_REQ_2B);
   int offset = SB_BFE(baddr,1,1);
+#ifdef SE_PLATFORM_ANDROID
+  if((baddr>>24)==2u || (baddr>>24)==3u) {
+    uint32_t canonical=(baddr&0xff000000u)| (baddr & ((baddr>>24)==2u?0x3ffffu:0x7fffu));
+    emucap_trace_on_write(canonical&~1u, ((uint16_t*)val)[offset], data&0xffffu, 2);
+  }
+#endif
   ((uint16_t*)val)[offset]=data; 
 }
 static FORCE_INLINE void gba_store8(gba_t*gba, unsigned baddr, uint32_t data){
@@ -1224,6 +1236,12 @@ static FORCE_INLINE void gba_store8(gba_t*gba, unsigned baddr, uint32_t data){
   }
   uint32_t *val = gba_dword_lookup(gba,baddr,GBA_REQ_WRITE|GBA_REQ_1B);
   int offset = SB_BFE(baddr,0,2);
+#ifdef SE_PLATFORM_ANDROID
+  if((baddr>>24)==2u || (baddr>>24)==3u) {
+    uint32_t canonical=(baddr&0xff000000u)| (baddr & ((baddr>>24)==2u?0x3ffffu:0x7fffu));
+    emucap_trace_on_write(canonical&~0u, ((uint8_t*)val)[offset], data&0xffu, 1);
+  }
+#endif
   ((uint8_t*)val)[offset]=data; 
 } 
 static FORCE_INLINE void gba_store8_debug(gba_t*gba, unsigned baddr, uint32_t data){
@@ -3810,10 +3828,17 @@ void gba_tick(sb_emu_state_t* emu, gba_t* gba,gba_scratch_t *scratch){
         const bool thumb = (gba->cpu.registers[CPSR] & (1u << 5)) != 0;
         /* SkyEmu stores the currently executing address in PC before its\n           instruction handler increments it; no architectural PC bias here. */
         const uint32_t pc = gba->cpu.registers[PC];
+        emucap_trace_writer_context(pc, gba->cpu.prefetch_opcode[0], thumb);
         emucap_trace_on_instruction(pc, gba->cpu.prefetch_opcode[0], thumb, gba->cpu.registers, gba->mem.wram0, gba->mem.wram1);
       }
 #endif
+#ifdef SE_PLATFORM_ANDROID
+      emucap_trace_cpu_scope(!gba->cpu.wait_for_interrupt);
+#endif
       arm7_exec_instruction(&gba->cpu);
+#ifdef SE_PLATFORM_ANDROID
+      emucap_trace_cpu_scope(0);
+#endif
       gba->last_cpu_tick=ticks = gba->mem.requests+gba->cpu.i_cycles; 
     }
     gba_tick_sio(gba);
