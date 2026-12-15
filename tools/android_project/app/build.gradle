@@ -17,8 +17,8 @@ android {
         applicationId = 'com.kasetheace.emucap'
         minSdkVersion 24
         targetSdkVersion 33
-        versionCode 37
-        versionName "v3.7-catalog-export"
+        versionCode 38
+        versionName "v3.8-emucap"
         setProperty("archivesBaseName", applicationId + "-v" + versionCode)
         externalNativeBuild {
             cmake {

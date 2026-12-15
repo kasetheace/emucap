@@ -9026,7 +9026,7 @@ sapp_desc sokol_main(int argc, char* argv[]) {
       .frame_cb = frame,
       .cleanup_cb = cleanup,
       .event_cb = event,
-      .window_title = "SkyEmu",
+      .window_title = "EmuCap",
       .width = width,
       .height = height,
       .enable_dragndrop = true,
