@@ -118,8 +118,17 @@ static TraceSpool spool_writes;
 static TraceSpool spool_vram_snap;
 static TraceSpool spool_oam_snap;
 static TraceSpool spool_research;
+static TraceSpool spool_bg_bank,spool_bg_frame;
+typedef struct {uint32_t frame,index;uint8_t vram[65536],palette[512];} TraceBgBank;
+typedef struct {uint32_t frame,index;uint16_t dispcnt,control[4],scroll[8];} TraceBgFrame;
+static TraceBgBank bg_last;
+static bool bg_have=false;
+
 typedef struct {uint32_t frame,step,elapsed;uint16_t watch[5],mask,duration;uint8_t rgb565[240*160*2];} TraceResearch;
 static void close_spools(void) {
+    if(spool_bg_bank.fp)fclose(spool_bg_bank.fp);
+    if(spool_bg_frame.fp)fclose(spool_bg_frame.fp);
+    spool_bg_bank=(TraceSpool){0};spool_bg_frame=(TraceSpool){0};bg_have=false;
     if(spool_research.fp)fclose(spool_research.fp);
     spool_research=(TraceSpool){0};
     if(spool_buttons.fp) fclose(spool_buttons.fp); spool_buttons=(TraceSpool){0};
@@ -147,7 +156,7 @@ static bool open_spool(TraceSpool *s,const char *dir,const char *tag) {
 }
 static bool open_spools(const char *dir) {
     close_spools();
-    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research"))) {
+    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research") && open_spool(&spool_bg_bank,dir,"bg_bank") && open_spool(&spool_bg_frame,dir,"bg_frame"))) {
         close_spools();return false;
     }
     spool_error=false;return true;
@@ -181,6 +190,8 @@ static bool prepare_spools(void) {
     if(fflush(spool_vram_snap.fp)!=0 || fseek(spool_vram_snap.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_oam_snap.fp)!=0 || fseek(spool_oam_snap.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_research.fp)!=0 || fseek(spool_research.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_bg_bank.fp)!=0 || fseek(spool_bg_bank.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_bg_frame.fp)!=0 || fseek(spool_bg_frame.fp,0,SEEK_SET)!=0)return false;
     return true;
 }
 
@@ -388,6 +399,23 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
     trace_leave();
 }
 
+void emucap_trace_bg_frame(const uint8_t *vram,const uint8_t *palette,uint16_t dispcnt,const uint16_t *control,const uint16_t *scroll){
+    if(!trace_enter())return;
+    /* Called immediately before on_frame, so IDs align with its OBJ snapshots. */
+    if(!bg_have||memcmp(bg_last.vram,vram,65536)||memcmp(bg_last.palette,palette,512)){
+      bg_last.frame=frame_count;bg_last.index=(uint32_t)spool_bg_bank.total;
+      memcpy(bg_last.vram,vram,65536);memcpy(bg_last.palette,palette,512);
+      if(fwrite(&bg_last,sizeof(bg_last),1,spool_bg_bank.fp)!=1)spool_error=true;
+      else {spool_bg_bank.total++;bg_have=true;}
+    }
+    if(!spool_error){
+      TraceBgFrame row={0};row.frame=frame_count;row.index=bg_last.index;row.dispcnt=dispcnt;
+      memcpy(row.control,control,sizeof(row.control));memcpy(row.scroll,scroll,sizeof(row.scroll));
+      if(fwrite(&row,sizeof(row),1,spool_bg_frame.fp)!=1)spool_error=true;else spool_bg_frame.total++;
+    }
+    if(spool_error)atomic_store_explicit(&recording,false,memory_order_release);
+    trace_leave();
+}
 void emucap_trace_research_frame(const uint8_t *rgba,const uint8_t *iwram,uint32_t step,uint32_t elapsed,uint16_t mask,uint16_t duration){
     if(!trace_enter())return;
     TraceResearch row={0};
@@ -556,6 +584,20 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
       fprintf(fp,"    {\"frame\":%u,\"step\":%u,\"elapsed\":%u,\"input_mask\":%u,\"step_duration\":%u,\"held\":%u,\"previous\":%u,\"pressed\":%u,\"released\":%u,\"pressed_copy\":%u,\"rgb565\":\"",row.frame,row.step,row.elapsed,row.mask,row.duration,row.watch[0],row.watch[1],row.watch[2],row.watch[3],row.watch[4]);
       write_hex(fp,row.rgb565,sizeof(row.rgb565));
       fprintf(fp,"\"}%s\n",i+1<spool_research.total?",":"");
+    }
+    fprintf(fp,"  ],\n  \"bg_banks\":[\n");
+    for(uint64_t i=0;i<spool_bg_bank.total;i++){
+      TraceBgBank row;
+      if(fread(&row,sizeof(row),1,spool_bg_bank.fp)!=1){spool_error=true;break;}
+      fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"vram_hex\":\"",row.frame,row.index);
+      write_hex(fp,row.vram,sizeof(row.vram));fputs("\",\"palette_hex\":\"",fp);
+      write_hex(fp,row.palette,sizeof(row.palette));fprintf(fp,"\"}%s\n",i+1<spool_bg_bank.total?",":"");
+    }
+    fprintf(fp,"  ],\n  \"bg_frames\":[\n");
+    for(uint64_t i=0;i<spool_bg_frame.total;i++){
+      TraceBgFrame row;
+      if(fread(&row,sizeof(row),1,spool_bg_frame.fp)!=1){spool_error=true;break;}
+      fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"dispcnt\":%u,\"control\":[%u,%u,%u,%u],\"scroll\":[%u,%u,%u,%u,%u,%u,%u,%u]}%s\n",row.frame,row.index,row.dispcnt,row.control[0],row.control[1],row.control[2],row.control[3],row.scroll[0],row.scroll[1],row.scroll[2],row.scroll[3],row.scroll[4],row.scroll[5],row.scroll[6],row.scroll[7],i+1<spool_bg_frame.total?",":"");
     }
     fprintf(fp,"  ]\n}\n");
     bool success = ferror(fp) == 0 && !spool_error;

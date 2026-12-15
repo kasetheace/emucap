@@ -154,8 +154,8 @@ public class TraceViewerActivity extends Activity {
 
     /** Bounded prefix preview of recorder-formatted JSON. No graphics payloads retained. */
     private JSONObject streamPreview(File file) throws Exception {
-        String[] keys={"pc_coverage","button_changes","ram_changes","instruction_samples","animation_events","actor_snapshots","memory_writes","obj_vram_snapshots","oam_frames","research_frames"};
-        int[] caps={65536,2000,20000,20000,3000,3000,20000,16,16,16};
+        String[] keys={"pc_coverage","button_changes","ram_changes","instruction_samples","animation_events","actor_snapshots","memory_writes","obj_vram_snapshots","oam_frames","research_frames","bg_banks","bg_frames"};
+        int[] caps={65536,2000,20000,20000,3000,3000,20000,16,16,16,16,64};
         JSONObject result=new JSONObject(),counts=new JSONObject();
         result.put("preview",true);result.put("preview_counts",counts);
         for(String key:keys){result.put(key,new JSONArray());counts.put(key,0L);}

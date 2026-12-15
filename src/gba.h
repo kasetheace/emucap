@@ -3869,6 +3869,10 @@ void gba_tick(sb_emu_state_t* emu, gba_t* gba,gba_scratch_t *scratch){
     }
   } 
 #ifdef SE_PLATFORM_ANDROID
+  uint16_t trace_bg_control[4],trace_bg_scroll[8];
+  for(int i=0;i<4;i++)trace_bg_control[i]=gba_io_read16(gba,GBA_BG0CNT+2*i);
+  for(int i=0;i<8;i++)trace_bg_scroll[i]=gba_io_read16(gba,GBA_BG0HOFS+2*i);
+  emucap_trace_bg_frame(gba->mem.vram,gba->mem.palette,gba_io_read16(gba,GBA_DISPCNT),trace_bg_control,trace_bg_scroll);
   emucap_trace_on_frame(gba->mem.cart_rom, gba->cart.rom_size,
                         gba->mem.wram0, gba->mem.wram1, gba->mem.vram+0x10000, gba->mem.oam, gba->mem.palette+0x200, gba_io_read16(gba,GBA_DISPCNT));
 #endif
