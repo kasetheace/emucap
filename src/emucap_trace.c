@@ -14,6 +14,8 @@
 #include <string.h>
 #include <stdatomic.h>
 #include <sched.h>
+#include <stdlib.h>
+#include <unistd.h>
 
 #define TRACE_PC_CAP 65536u
 #define TRACE_SAMPLE_CAP 262144u
@@ -50,7 +52,7 @@ typedef struct {
     uint32_t pc;
     uint32_t opcode;
     uint32_t frame;
-    uint16_t button_event;
+    uint32_t button_event;
     uint8_t thumb;
 } TraceSample;
 
@@ -95,7 +97,7 @@ static uint8_t previous_ewram[256 * 1024];
 static uint8_t previous_iwram[32 * 1024];
 static bool have_ram_baseline;
 static uint16_t last_keys;
-static uint16_t current_button_event;
+static uint32_t current_button_event;
 static uint32_t remaining_sample;
 static uint32_t frame_count, pc_count, sample_count, change_count, button_count;
 static uint64_t instructions_seen;
@@ -103,6 +105,76 @@ static uint64_t rom_fingerprint;
 static uint32_t rom_bytes;
 static bool rom_hashed;
 static uint32_t pc_overflow, change_overflow, button_overflow;
+typedef struct { FILE *fp; uint64_t total; } TraceSpool;
+static bool spool_error;
+static TraceSpool spool_buttons;
+static TraceSpool spool_samples;
+static TraceSpool spool_changes;
+static TraceSpool spool_anim;
+static TraceSpool spool_actor_snap;
+static TraceSpool spool_writes;
+static TraceSpool spool_vram_snap;
+static TraceSpool spool_oam_snap;
+static void close_spools(void) {
+    if(spool_buttons.fp) fclose(spool_buttons.fp); spool_buttons=(TraceSpool){0};
+    if(spool_samples.fp) fclose(spool_samples.fp); spool_samples=(TraceSpool){0};
+    if(spool_changes.fp) fclose(spool_changes.fp); spool_changes=(TraceSpool){0};
+    if(spool_anim.fp) fclose(spool_anim.fp); spool_anim=(TraceSpool){0};
+    if(spool_actor_snap.fp) fclose(spool_actor_snap.fp); spool_actor_snap=(TraceSpool){0};
+    if(spool_writes.fp) fclose(spool_writes.fp); spool_writes=(TraceSpool){0};
+    if(spool_vram_snap.fp) fclose(spool_vram_snap.fp); spool_vram_snap=(TraceSpool){0};
+    if(spool_oam_snap.fp) fclose(spool_oam_snap.fp); spool_oam_snap=(TraceSpool){0};
+}
+static bool open_spool(TraceSpool *s,const char *dir,const char *tag) {
+    size_t n=strlen(dir)+strlen(tag)+32;
+    char *path=malloc(n); if(!path)return false;
+    snprintf(path,n,"%s/emucap-%s-XXXXXX",dir,tag);
+    int fd=mkstemp(path);
+    if(fd>=0) {
+        unlink(path); /* private anonymous file, removed automatically on close */
+        s->fp=fdopen(fd,"w+b");
+        if(!s->fp)close(fd);
+    }
+    free(path);
+    return s->fp!=NULL;
+}
+static bool open_spools(const char *dir) {
+    close_spools();
+    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap"))) {
+        close_spools();return false;
+    }
+    spool_error=false;return true;
+}
+static void flush_spool(TraceSpool *s,void *data,size_t size,uint32_t *count) {
+    if(!*count || spool_error)return;
+    size_t written=fwrite(data,size,*count,s->fp);
+    s->total+=written;
+    if(written!=*count || fflush(s->fp)!=0) {spool_error=true;return;}
+    *count=0;
+}
+static void flush_spools(void) {
+    flush_spool(&spool_buttons,buttons,sizeof(buttons[0]),&button_count);
+    flush_spool(&spool_samples,samples,sizeof(samples[0]),&sample_count);
+    flush_spool(&spool_changes,changes,sizeof(changes[0]),&change_count);
+    flush_spool(&spool_anim,anim,sizeof(anim[0]),&anim_count);
+    flush_spool(&spool_actor_snap,actor_snap,sizeof(actor_snap[0]),&actor_count);
+    flush_spool(&spool_writes,writes,sizeof(writes[0]),&write_count);
+    flush_spool(&spool_vram_snap,vram_snap,sizeof(vram_snap[0]),&vram_count);
+    flush_spool(&spool_oam_snap,oam_snap,sizeof(oam_snap[0]),&oam_count);
+}
+static bool prepare_spools(void) {
+    flush_spools();
+    if(spool_error)return false;
+    if(fseek(spool_buttons.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_samples.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_changes.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_anim.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_actor_snap.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_writes.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_vram_snap.fp,0,SEEK_SET)!=0)return false;
+    if(fseek(spool_oam_snap.fp,0,SEEK_SET)!=0)return false;
+    return true;
+}
 
 /* A stop on the UI thread must not access the buffers during an emulator write. */
 static bool trace_enter(void) {
@@ -149,7 +221,7 @@ void emucap_trace_on_keys(uint16_t active_low_keyinput) {
         if (button_count < TRACE_BUTTON_CAP) {
             buttons[button_count].frame = frame_count;
             buttons[button_count].keyinput = active_low_keyinput;
-            current_button_event = (uint16_t)(button_count + 1);
+            current_button_event = (uint32_t)(spool_buttons.total + button_count + 1);
             button_count++;
         } else {
             button_overflow++;
@@ -288,7 +360,7 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
         memcpy(last_vram,obj_vram,32768); have_vram=true;
         active_vram_index=UINT32_MAX;
         if(vram_count<TRACE_VRAM_CAP) {
-            active_vram_index=vram_count;
+            active_vram_index=(uint32_t)(spool_vram_snap.total+vram_count);
             vram_snap[vram_count].frame=frame_count;
             memcpy(vram_snap[vram_count++].bytes,obj_vram,32768);
         } else vram_overflow++;
@@ -298,16 +370,26 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
         s->frame=frame_count; s->vram_index=active_vram_index; s->dispcnt=dispcnt;
         memcpy(s->oam,oam,1024); memcpy(s->palette,obj_palette,512);
     } else oam_overflow++;
+    /* Batch writes once per frame; no disk I/O in instruction/write callbacks.
+       Storage stalls can slow emulation. Stop recording on an I/O error. */
+    flush_spools();
+    if(spool_error) atomic_store_explicit(&recording,false,memory_order_release);
     frame_count++;
     
     trace_leave();
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject obj) {
-    (void)env; (void)obj;
+Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject obj, jstring directory) {
+    (void)obj;
     if (atomic_load_explicit(&recording, memory_order_acquire)) return JNI_FALSE;
     trace_quiesce();
+    if(!directory)return JNI_FALSE;
+    const char *dir=(*env)->GetStringUTFChars(env,directory,NULL);
+    if(!dir)return JNI_FALSE;
+    bool opened=open_spools(dir);
+    (*env)->ReleaseStringUTFChars(env,directory,dir);
+    if(!opened)return JNI_FALSE;
     memset(pc_hits, 0, sizeof(pc_hits));
     frame_count = pc_count = sample_count = change_count = button_count = 0;
     pc_overflow = change_overflow = button_overflow = 0;
@@ -332,12 +414,12 @@ JNIEXPORT jboolean JNICALL
 Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject obj, jstring filename) {
     (void)obj;
     trace_quiesce();
-    if (!filename) return JNI_FALSE;
+    if (!filename || !prepare_spools()) { close_spools(); return JNI_FALSE; }
     const char *path = (*env)->GetStringUTFChars(env, filename, NULL);
-    if (!path) return JNI_FALSE;
+    if (!path) { close_spools(); return JNI_FALSE; }
     FILE *fp = fopen(path, "wb");
     (*env)->ReleaseStringUTFChars(env, filename, path);
-    if (!fp) return JNI_FALSE;
+    if (!fp) { close_spools(); return JNI_FALSE; }
 
     fprintf(fp, "{\n  \"schema\": \"emucap.gba.trace.v1\",\n");
     fprintf(fp, "  \"rom_included\": false,\n  \"frame_limit\": %u,\n", TRACE_FRAME_CAP);
@@ -353,21 +435,33 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
     fprintf(fp, "  \"pc_note\": \"Canonical ROM bus addresses; executed code outside ROM omitted from pc_coverage\",\n");
 
     fprintf(fp, "  \"button_changes\": [\n");
-    for (uint32_t i = 0; i < button_count; ++i)
+    for (uint64_t i=0;i<spool_buttons.total;i++) {
+        TraceButtons row;
+        if(fread(&row,sizeof(row),1,spool_buttons.fp)!=1){spool_error=true;break;}
+
         fprintf(fp, "    {\"event\":%u,\"frame\":%u,\"keyinput\":\"0x%03x\"}%s\n",
-                i + 1, buttons[i].frame, buttons[i].keyinput,
-                i + 1 < button_count ? "," : "");
+                (unsigned)(i + 1), row.frame, row.keyinput,
+                i + 1 < spool_buttons.total ? "," : "");
+    }
     fprintf(fp, "  ],\n  \"animation_overflow\": %u,\n  \"animation_events\": [\n",anim_overflow);
-    for(uint32_t i=0;i<anim_count;i++) {
-        TraceAnim *a=&anim[i];
-        fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"lr\":\"0x%08x\",\"actor\":\"0x%08x\",\"r1\":\"0x%08x\",\"r2\":\"0x%08x\",\"r3\":\"0x%08x\",\"cursor\":\"0x%08x\",\"clip\":%u,\"rate\":%u,\"countdown\":%u,\"keyinput\":%u}%s\n",a->frame,a->pc,a->lr,a->r[0],a->r[1],a->r[2],a->r[3],a->cursor,a->clip,a->rate,a->countdown,a->keys,i+1<anim_count?",":"");
+    for (uint64_t i=0;i<spool_anim.total;i++) {
+        TraceAnim row;
+        if(fread(&row,sizeof(row),1,spool_anim.fp)!=1){spool_error=true;break;}
+
+        TraceAnim *a=&row;
+        fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"lr\":\"0x%08x\",\"actor\":\"0x%08x\",\"r1\":\"0x%08x\",\"r2\":\"0x%08x\",\"r3\":\"0x%08x\",\"cursor\":\"0x%08x\",\"clip\":%u,\"rate\":%u,\"countdown\":%u,\"keyinput\":%u}%s\n",a->frame,a->pc,a->lr,a->r[0],a->r[1],a->r[2],a->r[3],a->cursor,a->clip,a->rate,a->countdown,a->keys,i+1<spool_anim.total?",":"");
+    
     }
     fprintf(fp, "  ],\n  \"instruction_samples\": [\n");
-    for (uint32_t i = 0; i < sample_count; ++i)
+    for (uint64_t i=0;i<spool_samples.total;i++) {
+        TraceSample row;
+        if(fread(&row,sizeof(row),1,spool_samples.fp)!=1){spool_error=true;break;}
+
         fprintf(fp, "    {\"frame\":%u,\"button_event\":%u,\"pc\":\"0x%08x\",\"opcode\":\"0x%08x\",\"thumb\":%s}%s\n",
-                samples[i].frame, samples[i].button_event, samples[i].pc,
-                samples[i].opcode, samples[i].thumb ? "true" : "false",
-                i + 1 < sample_count ? "," : "");
+                row.frame, row.button_event, row.pc,
+                row.opcode, row.thumb ? "true" : "false",
+                i + 1 < spool_samples.total ? "," : "");
+    }
     fprintf(fp, "  ],\n  \"pc_coverage\": [\n");
     uint32_t written = 0;
     for (uint32_t i = 0; i < TRACE_PC_CAP; ++i) {
@@ -378,40 +472,61 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
                 p->hits, p->first_frame, ++written < pc_count ? "," : "");
     }
     fprintf(fp, "  ],\n  \"ram_changes\": [\n");
-    for (uint32_t i = 0; i < change_count; ++i)
+    for (uint64_t i=0;i<spool_changes.total;i++) {
+        TraceChange row;
+        if(fread(&row,sizeof(row),1,spool_changes.fp)!=1){spool_error=true;break;}
+
         fprintf(fp, "    {\"frame\":%u,\"address\":\"0x%08x\",\"before\":%u,\"after\":%u}%s\n",
-                changes[i].frame, changes[i].address,
-                changes[i].before, changes[i].after,
-                i + 1 < change_count ? "," : "");
+                row.frame, row.address,
+                row.before, row.after,
+                i + 1 < spool_changes.total ? "," : "");
+    }
     fprintf(fp,"  ],\n  \"actor_overflow\":%u,\n  \"actor_snapshots\":[\n",actor_overflow);
-    for(uint32_t i=0;i<actor_count;i++) {
-        TraceActor *s=&actor_snap[i];
+    for (uint64_t i=0;i<spool_actor_snap.total;i++) {
+        TraceActor row;
+        if(fread(&row,sizeof(row),1,spool_actor_snap.fp)!=1){spool_error=true;break;}
+
+        TraceActor *s=&row;
         fprintf(fp,"    {\"frame\":%u,\"base\":\"0x%08x\",\"caller_return\":\"0x%08x\",\"hook_pc\":\"0x080050b4\",\"role\":\"%s\",\"hex\":\"",s->frame,s->base,s->caller,s->base==0x020205a0u?"player":"unknown");
         write_hex(fp,s->bytes,TRACE_ACTOR_SIZE);
-        fprintf(fp,"\"}%s\n",i+1<actor_count?",":"");
+        fprintf(fp,"\"}%s\n",i+1<spool_actor_snap.total?",":"");
+    
     }
     fprintf(fp,"  ],\n  \"write_overflow\":%llu,\n  \"memory_writes\":[\n",(unsigned long long)write_overflow);
-    for(uint32_t i=0;i<write_count;i++){
-        TraceWrite *w=&writes[i];
-        fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"opcode\":\"0x%08x\",\"address\":\"0x%08x\",\"before\":%u,\"after\":%u,\"width\":%u,\"thumb\":%s}%s\n",w->frame,w->pc,w->opcode,w->address,w->before,w->after,w->width,w->thumb?"true":"false",i+1<write_count?",":"");
+    for (uint64_t i=0;i<spool_writes.total;i++) {
+        TraceWrite row;
+        if(fread(&row,sizeof(row),1,spool_writes.fp)!=1){spool_error=true;break;}
+
+        TraceWrite *w=&row;
+        fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"opcode\":\"0x%08x\",\"address\":\"0x%08x\",\"before\":%u,\"after\":%u,\"width\":%u,\"thumb\":%s}%s\n",w->frame,w->pc,w->opcode,w->address,w->before,w->after,w->width,w->thumb?"true":"false",i+1<spool_writes.total?",":"");
+    
     }
     fprintf(fp,"  ],\n  \"vram_overflow\":%u,\n  \"oam_overflow\":%u,\n  \"obj_vram_snapshots\":[\n",vram_overflow,oam_overflow);
-    for(uint32_t i=0;i<vram_count;i++){
-        fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"hex\":\"",vram_snap[i].frame,i);
-        write_hex(fp,vram_snap[i].bytes,32768);
-        fprintf(fp,"\"}%s\n",i+1<vram_count?",":"");
+    for (uint64_t i=0;i<spool_vram_snap.total;i++) {
+        TraceVram row;
+        if(fread(&row,sizeof(row),1,spool_vram_snap.fp)!=1){spool_error=true;break;}
+
+        fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"hex\":\"",row.frame,(unsigned)i);
+        write_hex(fp,row.bytes,32768);
+        fprintf(fp,"\"}%s\n",i+1<spool_vram_snap.total?",":"");
+    
     }
     fprintf(fp,"  ],\n  \"oam_frames\":[\n");
-    for(uint32_t i=0;i<oam_count;i++){
-        TraceOam *s=&oam_snap[i];
+    for (uint64_t i=0;i<spool_oam_snap.total;i++) {
+        TraceOam row;
+        if(fread(&row,sizeof(row),1,spool_oam_snap.fp)!=1){spool_error=true;break;}
+
+        TraceOam *s=&row;
         fprintf(fp,"    {\"frame\":%u,\"vram_index\":",s->frame);
         if(s->vram_index==UINT32_MAX) fputs("null",fp); else fprintf(fp,"%u",s->vram_index);
         fprintf(fp,",\"dispcnt\":%u,\"oam_hex\":\"",s->dispcnt);
         write_hex(fp,s->oam,1024); fputs("\",\"palette_hex\":\"",fp);
-        write_hex(fp,s->palette,512); fprintf(fp,"\"}%s\n",i+1<oam_count?",":"");
+        write_hex(fp,s->palette,512); fprintf(fp,"\"}%s\n",i+1<spool_oam_snap.total?",":"");
+    
     }
     fprintf(fp,"  ]\n}\n");
-    bool success = ferror(fp) == 0;
+    bool success = ferror(fp) == 0 && !spool_error;
     if (fclose(fp) != 0) success = false;
+    close_spools();
     return success ? JNI_TRUE : JNI_FALSE;
 }

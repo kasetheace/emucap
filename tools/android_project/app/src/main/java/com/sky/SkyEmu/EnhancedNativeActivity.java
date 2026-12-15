@@ -312,7 +312,7 @@ public class EnhancedNativeActivity extends NativeActivity {
         emucapAddOverlay();
     }
     /* Optional in-game tracing overlay. It does not affect normal SkyEmu input. */
-    private native boolean emucapStartTrace();
+    private native boolean emucapStartTrace(String spoolDirectory);
     private native boolean emucapStopTrace(String absolutePath);
 
     private int emucapDp(float value) {
@@ -356,7 +356,7 @@ public class EnhancedNativeActivity extends NativeActivity {
 
         emucapRecordButton.setOnClickListener(v -> {
             if (!emucapRecording) {
-                if (emucapStartTrace()) {
+                if (emucapStartTrace(getFilesDir().getAbsolutePath())) {
                     emucapRecording = true;
                     emucapRecordButton.setText("■ Save trace");
                     emucapShareButton.setVisibility(View.GONE);
