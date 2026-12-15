@@ -22,6 +22,20 @@
 #define TRACE_FRAME_CAP 0u /* no automatic frame stop */
 #define TRACE_ANIM_CAP 262144u
 #define TRACE_SAMPLE_PER_PRESS 4096u
+#define TRACE_VRAM_CAP 1024u
+#define TRACE_OAM_CAP 16384u
+typedef struct { uint32_t frame; uint8_t bytes[32768]; } TraceVram;
+typedef struct { uint32_t frame, vram_index; uint16_t dispcnt; uint8_t oam[1024], palette[512]; } TraceOam;
+static TraceVram vram_snap[TRACE_VRAM_CAP];
+static TraceOam oam_snap[TRACE_OAM_CAP];
+static uint32_t vram_count, oam_count, vram_overflow, oam_overflow;
+static uint8_t last_vram[32768];
+static bool have_vram;
+static uint32_t active_vram_index;
+static void write_hex(FILE *fp, const uint8_t *p, size_t n) {
+    static const char digits[]="0123456789abcdef";
+    for(size_t i=0;i<n;i++){ fputc(digits[p[i]>>4],fp); fputc(digits[p[i]&15],fp); }
+}
 
 typedef struct {
     uint32_t pc;
@@ -193,7 +207,7 @@ static void trace_diff_ram(const uint8_t *curr, uint8_t *prev,
 }
 
 void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
-                           const uint8_t *ewram, const uint8_t *iwram) {
+                           const uint8_t *ewram, const uint8_t *iwram, const uint8_t *obj_vram, const uint8_t *oam, const uint8_t *obj_palette, uint16_t dispcnt) {
     if (!trace_enter()) return;
     /* ROM identification is computed once per trace and never copies ROM data.
        FNV-1a is a comparison fingerprint, not a security digest. */
@@ -215,6 +229,22 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
         trace_diff_ram(ewram, previous_ewram, sizeof(previous_ewram), 0x02000000u);
         trace_diff_ram(iwram, previous_iwram, sizeof(previous_iwram), 0x03000000u);
     }
+    /* Capture only changed tile banks; frame OAM links to the exact bank version.
+       UINT32_MAX signals an unavailable bank after overflow. */
+    if(!have_vram || memcmp(last_vram,obj_vram,32768)!=0) {
+        memcpy(last_vram,obj_vram,32768); have_vram=true;
+        active_vram_index=UINT32_MAX;
+        if(vram_count<TRACE_VRAM_CAP) {
+            active_vram_index=vram_count;
+            vram_snap[vram_count].frame=frame_count;
+            memcpy(vram_snap[vram_count++].bytes,obj_vram,32768);
+        } else vram_overflow++;
+    }
+    if(oam_count<TRACE_OAM_CAP) {
+        TraceOam *s=&oam_snap[oam_count++];
+        s->frame=frame_count; s->vram_index=active_vram_index; s->dispcnt=dispcnt;
+        memcpy(s->oam,oam,1024); memcpy(s->palette,obj_palette,512);
+    } else oam_overflow++;
     frame_count++;
     
     trace_leave();
@@ -236,6 +266,8 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject
     remaining_sample = 0;
     last_keys = 0x03ffu;
     have_ram_baseline = false;
+    have_vram=false; active_vram_index=UINT32_MAX;
+    vram_count=oam_count=vram_overflow=oam_overflow=0;
     atomic_store_explicit(&recording, true, memory_order_release);
     return JNI_TRUE;
 }
@@ -295,7 +327,22 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
                 changes[i].frame, changes[i].address,
                 changes[i].before, changes[i].after,
                 i + 1 < change_count ? "," : "");
-    fprintf(fp, "  ]\n}\n");
+    fprintf(fp,"  ],\n  \"vram_overflow\":%u,\n  \"oam_overflow\":%u,\n  \"obj_vram_snapshots\":[\n",vram_overflow,oam_overflow);
+    for(uint32_t i=0;i<vram_count;i++){
+        fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"hex\":\"",vram_snap[i].frame,i);
+        write_hex(fp,vram_snap[i].bytes,32768);
+        fprintf(fp,"\"}%s\n",i+1<vram_count?",":"");
+    }
+    fprintf(fp,"  ],\n  \"oam_frames\":[\n");
+    for(uint32_t i=0;i<oam_count;i++){
+        TraceOam *s=&oam_snap[i];
+        fprintf(fp,"    {\"frame\":%u,\"vram_index\":",s->frame);
+        if(s->vram_index==UINT32_MAX) fputs("null",fp); else fprintf(fp,"%u",s->vram_index);
+        fprintf(fp,",\"dispcnt\":%u,\"oam_hex\":\"",s->dispcnt);
+        write_hex(fp,s->oam,1024); fputs("\",\"palette_hex\":\"",fp);
+        write_hex(fp,s->palette,512); fprintf(fp,"\"}%s\n",i+1<oam_count?",":"");
+    }
+    fprintf(fp,"  ]\n}\n");
     bool success = ferror(fp) == 0;
     if (fclose(fp) != 0) success = false;
     return success ? JNI_TRUE : JNI_FALSE;
