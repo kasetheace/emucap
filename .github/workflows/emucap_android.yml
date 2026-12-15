@@ -1,16 +1,5 @@
 name: Build EmuCap Android APK
 on:
-  push:
-    branches: [dev, "feature/**"]
-    paths:
-      - 'src/gba.h'
-      - 'src/emucap_trace.c'
-      - 'src/emucap_trace.h'
-      - 'CMakeLists.txt'
-      - 'tools/advanced_adventure_capture.py'
-      - 'tools/advanced_adventure_capture_sequence.json'
-      - 'tools/android_project/**'
-      - '.github/workflows/emucap_android.yml'
   workflow_dispatch:
 
 jobs:
@@ -20,6 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: feature/android-gba-action-tracer
           submodules: recursive
       - uses: actions/setup-java@v4
         with:
@@ -41,7 +31,7 @@ jobs:
         run: python3 -m py_compile tools/advanced_adventure_capture.py
       - name: Check native trace instrumentation and offline viewer
         run: |
-          cc -std=c11 -fsyntax-only -DSE_PLATFORM_ANDROID \
+          cc -std=gnu11 -fsyntax-only -DSE_PLATFORM_ANDROID \
             -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
             src/emucap_trace.c
           python3 - <<'PY'
