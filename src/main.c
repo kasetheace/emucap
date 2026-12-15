@@ -2782,6 +2782,9 @@ static const EmucapStep emucap_default_steps[]={
 };
 static EmucapStep emucap_steps[64];
 static int emucap_step_count=0,emucap_edit_step=0;
+static EmucapStep emucap_last_steps[64];
+static int emucap_last_step_count=0;
+static uint64_t emucap_last_test_rom=0;
 static const char *emucap_unlock_notice="";
 static bool emucap_unlock_confirm=false;
 static bool emucap_is_aa_usa(){
@@ -2817,7 +2820,9 @@ static void emucap_unlock_extras(){
      options and items, then two additional option halfwords. */
   for(unsigned a=0x29f50;a<0x29f60;a++)core.gba.mem.wram0[a]=0xff;
   for(unsigned a=0x29f70;a<0x29f74;a++)core.gba.mem.wram0[a]=0xff;
-  emucap_unlock_notice="Flags written once. Reopen the mode menu; unlocks not yet verified.";
+  core.gba.mem.wram0[0x29f74]=0xff;core.gba.mem.wram0[0x29f75]=0xff;
+  core.gba.mem.wram0[0x29f76]=0x7f;core.gba.mem.wram0[0x29f77]=0x3f;
+  emucap_unlock_notice="Options, items and roster flags written. Enter OPTION then press B.";
 }
 
 static const char *emucap_profile="Input sweep";
@@ -2875,6 +2880,8 @@ static const int emucap_keys[10]={SE_KEY_A,SE_KEY_B,SE_KEY_SELECT,SE_KEY_START,S
 static void emucap_script_begin(){
   if(emucap_script_state || (emucap_trace_ui_status&3) || !emu_state.rom_loaded || emu_state.system!=SYSTEM_GBA)return;
   if(!emucap_step_count)emucap_load_profile(0);
+  memcpy(emucap_last_steps,emucap_steps,emucap_step_count*sizeof(*emucap_steps));
+  emucap_last_step_count=emucap_step_count;emucap_last_test_rom=emu_state.game_checksum;
   emucap_script_step=emucap_script_elapsed=0;
   emucap_script_state=1;
   emucap_script_start_time=se_time();
@@ -7669,6 +7676,14 @@ static void frame(void) {
       if(se_button("Save checkpoint",(ImVec2){220,36}))emucap_save_checkpoint();
       if(!emucap_checkpoint_valid())se_push_disabled();
       if(se_button("Restore checkpoint",(ImVec2){220,36}))emucap_restore_checkpoint();
+      bool replay_ready=emucap_last_step_count>0&&emucap_last_test_rom==emu_state.game_checksum;
+      if(!replay_ready)se_push_disabled();
+      if(se_button("Replay last test",(ImVec2){220,36})&&emucap_restore_checkpoint()){
+        memcpy(emucap_steps,emucap_last_steps,emucap_last_step_count*sizeof(*emucap_steps));
+        emucap_step_count=emucap_last_step_count;emucap_edit_step=0;emucap_profile="Replay last test";
+        emucap_script_begin();emucap_research_open=false;igCloseCurrentPopup();
+      }
+      if(!replay_ready)se_pop_disabled();
       if(se_button("Run all six tests",(ImVec2){220,42})){
         emucap_restore_checkpoint();emucap_batch=1;emucap_batch_wait=false;emucap_load_profile(1);emucap_script_begin();
         emucap_research_open=false;igCloseCurrentPopup();

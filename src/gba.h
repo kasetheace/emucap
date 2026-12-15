@@ -1175,6 +1175,9 @@ static void gba_process_solar_sensor(gba_t*gba){
   }
 }
 static FORCE_INLINE void gba_store32(gba_t*gba, unsigned baddr, uint32_t data){
+#ifdef SE_PLATFORM_ANDROID
+  if(baddr>=0x04000060u&&baddr<0x04000090u)emucap_trace_audio_write(baddr&~3u,data,4);
+#endif
   if(baddr>=0x08000000){
     //Mask is 0xfe to catch the sram mirror at 0x0f and 0x0e
     if((baddr&0xfe000000)==0xE000000){gba_process_backup_write(gba,baddr,data>>((baddr&3)*8));return;}
@@ -1198,6 +1201,9 @@ static FORCE_INLINE void gba_store32(gba_t*gba, unsigned baddr, uint32_t data){
   *val= data;
 }
 static FORCE_INLINE void gba_store16(gba_t*gba, unsigned baddr, uint32_t data){
+#ifdef SE_PLATFORM_ANDROID
+  if(baddr>=0x04000060u&&baddr<0x04000090u)emucap_trace_audio_write(baddr&~1u,data&65535u,2);
+#endif
   if(baddr>=0x08000000){
     //Mask is 0xfe to catch the sram mirror at 0x0f and 0x0e
     if((baddr&0xfe000000)==0xE000000){
@@ -1225,6 +1231,9 @@ static FORCE_INLINE void gba_store16(gba_t*gba, unsigned baddr, uint32_t data){
   ((uint16_t*)val)[offset]=data; 
 }
 static FORCE_INLINE void gba_store8(gba_t*gba, unsigned baddr, uint32_t data){
+#ifdef SE_PLATFORM_ANDROID
+  if(baddr>=0x04000060u&&baddr<0x04000090u)emucap_trace_audio_write(baddr&~0u,data&255u,1);
+#endif
   if(baddr>=0x05000000){
     // 8 bit stores to palette mirror across 8 bit halves
     if((baddr&0xff000000)==0x5000000){gba_store16(gba,baddr&~1,(data&0xff)*0x0101); return; }

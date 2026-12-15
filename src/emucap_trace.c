@@ -118,7 +118,12 @@ static TraceSpool spool_writes;
 static TraceSpool spool_vram_snap;
 static TraceSpool spool_oam_snap;
 static TraceSpool spool_research;
-static TraceSpool spool_bg_bank,spool_bg_frame;
+static TraceSpool spool_bg_bank,spool_bg_frame,spool_audio;
+typedef struct {uint32_t frame,pc,address,value;uint8_t width,thumb;} TraceAudio;
+#define AUDIO_CAP 8192u
+static TraceAudio audio_rows[AUDIO_CAP];
+static uint32_t audio_count;
+static uint64_t audio_overflow;
 typedef struct {uint32_t frame,index;uint8_t vram[65536],palette[512];} TraceBgBank;
 typedef struct {uint32_t frame,index;uint16_t dispcnt,control[4],scroll[8];} TraceBgFrame;
 static TraceBgBank bg_last;
@@ -126,6 +131,8 @@ static bool bg_have=false;
 
 typedef struct {uint32_t frame,step,elapsed;uint16_t watch[5],mask,duration;uint8_t rgb565[240*160*2];} TraceResearch;
 static void close_spools(void) {
+    if(spool_audio.fp)fclose(spool_audio.fp);
+    spool_audio=(TraceSpool){0};audio_count=0;audio_overflow=0;
     if(spool_bg_bank.fp)fclose(spool_bg_bank.fp);
     if(spool_bg_frame.fp)fclose(spool_bg_frame.fp);
     spool_bg_bank=(TraceSpool){0};spool_bg_frame=(TraceSpool){0};bg_have=false;
@@ -156,7 +163,7 @@ static bool open_spool(TraceSpool *s,const char *dir,const char *tag) {
 }
 static bool open_spools(const char *dir) {
     close_spools();
-    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research") && open_spool(&spool_bg_bank,dir,"bg_bank") && open_spool(&spool_bg_frame,dir,"bg_frame"))) {
+    if(!(open_spool(&spool_buttons,dir,"buttons") && open_spool(&spool_samples,dir,"samples") && open_spool(&spool_changes,dir,"changes") && open_spool(&spool_anim,dir,"anim") && open_spool(&spool_actor_snap,dir,"actor_snap") && open_spool(&spool_writes,dir,"writes") && open_spool(&spool_vram_snap,dir,"vram_snap") && open_spool(&spool_oam_snap,dir,"oam_snap") && open_spool(&spool_research,dir,"research") && open_spool(&spool_bg_bank,dir,"bg_bank") && open_spool(&spool_bg_frame,dir,"bg_frame") && open_spool(&spool_audio,dir,"audio"))) {
         close_spools();return false;
     }
     spool_error=false;return true;
@@ -169,6 +176,7 @@ static void flush_spool(TraceSpool *s,void *data,size_t size,uint32_t *count) {
     *count=0;
 }
 static void flush_spools(void) {
+    flush_spool(&spool_audio,audio_rows,sizeof(audio_rows[0]),&audio_count);
     flush_spool(&spool_buttons,buttons,sizeof(buttons[0]),&button_count);
     flush_spool(&spool_samples,samples,sizeof(samples[0]),&sample_count);
     flush_spool(&spool_changes,changes,sizeof(changes[0]),&change_count);
@@ -192,6 +200,7 @@ static bool prepare_spools(void) {
     if(fflush(spool_research.fp)!=0 || fseek(spool_research.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_bg_bank.fp)!=0 || fseek(spool_bg_bank.fp,0,SEEK_SET)!=0)return false;
     if(fflush(spool_bg_frame.fp)!=0 || fseek(spool_bg_frame.fp,0,SEEK_SET)!=0)return false;
+    if(fflush(spool_audio.fp)!=0 || fseek(spool_audio.fp,0,SEEK_SET)!=0)return false;
     return true;
 }
 
@@ -230,6 +239,14 @@ void emucap_trace_on_write(uint32_t address,uint32_t before,uint32_t after,uint8
             w->address=address; w->before=before; w->after=after; w->width=width; w->thumb=writer_thumb;
         } else write_overflow++;
     }
+    trace_leave();
+}
+void emucap_trace_audio_write(uint32_t address,uint32_t value,uint8_t width){
+    if(address<0x04000060u||address>=0x04000090u||!cpu_scope||!writer_valid||!trace_enter())return;
+    /* Preserve repeated writes: hardware trigger bits can retrigger a sound. */
+    if(audio_count<AUDIO_CAP){
+      TraceAudio *a=&audio_rows[audio_count++];a->frame=frame_count;a->pc=writer_pc;a->address=address;a->value=value;a->width=width;a->thumb=writer_thumb;
+    }else audio_overflow++;
     trace_leave();
 }
 void emucap_trace_on_keys(uint16_t active_low_keyinput) {
@@ -598,6 +615,11 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject 
       TraceBgFrame row;
       if(fread(&row,sizeof(row),1,spool_bg_frame.fp)!=1){spool_error=true;break;}
       fprintf(fp,"    {\"frame\":%u,\"index\":%u,\"dispcnt\":%u,\"control\":[%u,%u,%u,%u],\"scroll\":[%u,%u,%u,%u,%u,%u,%u,%u]}%s\n",row.frame,row.index,row.dispcnt,row.control[0],row.control[1],row.control[2],row.control[3],row.scroll[0],row.scroll[1],row.scroll[2],row.scroll[3],row.scroll[4],row.scroll[5],row.scroll[6],row.scroll[7],i+1<spool_bg_frame.total?",":"");
+    }
+    fprintf(fp,"  ],\n  \"audio_overflow\":%llu,\n  \"audio_events\":[\n",(unsigned long long)audio_overflow);
+    for(uint64_t i=0;i<spool_audio.total;i++){
+      TraceAudio row;if(fread(&row,sizeof(row),1,spool_audio.fp)!=1){spool_error=true;break;}
+      fprintf(fp,"    {\"frame\":%u,\"pc\":\"0x%08x\",\"address\":\"0x%08x\",\"value\":%u,\"width\":%u,\"thumb\":%s}%s\n",row.frame,row.pc,row.address,row.value,row.width,row.thumb?"true":"false",i+1<spool_audio.total?",":"");
     }
     fprintf(fp,"  ]\n}\n");
     bool success = ferror(fp) == 0 && !spool_error;
