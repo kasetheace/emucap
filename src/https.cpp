@@ -395,14 +395,14 @@ extern "C" void https_initialize()
 
     if (size == 0) {
         // This is the first time the disk cache is being accessed
-        fwrite("SKYEMUCACHE", 1, 12, cache_file);
+        fwrite("CAPPYEMUCACH", 1, 12, cache_file);
     } else {
         bool corrupted = false;
 
         // Read the header first
         char header[12];
         fread(header, 1, 12, cache_file);
-        if (memcmp(header, "SKYEMUCACHE", 12) != 0) {
+        if (memcmp(header, "CAPPYEMUCACH", 12) != 0) {
             corrupted = true;
         }
 
@@ -450,7 +450,7 @@ extern "C" void https_initialize()
             if(cache_file)fclose(cache_file);
             
             cache_file = fopen(path.c_str(), "wb+"); // truncates file
-            if(cache_file)fwrite("SKYEMUCACHE", 1, 12, cache_file);
+            if(cache_file)fwrite("CAPPYEMUCACH", 1, 12, cache_file);
         }
     }
 }
@@ -479,7 +479,7 @@ extern "C" void https_clear_cache()
     if(cache_file)fclose(cache_file);
 
     cache_file = fopen(path.c_str(), "wb+"); // truncates file
-    if(cache_file)fwrite("SKYEMUCACHE", 1, 12, cache_file);
+    if(cache_file)fwrite("CAPPYEMUCACH", 1, 12, cache_file);
 }
 
 extern "C" void https_set_cache_enabled(bool enabled)
