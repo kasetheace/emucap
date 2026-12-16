@@ -191,7 +191,7 @@ typedef struct{
   uint32_t touch_controls_show_turbo; 
   uint32_t save_to_path;
   uint32_t force_dmg_mode; 
-  uint32_t gba_color_correction_mode; // 0 = SkyEmu, 1 = Higan
+  uint32_t gba_color_correction_mode; // 0 = CappyEmu, 1 = Higan
   uint32_t http_control_server_port; 
   uint32_t http_control_server_enable;
   uint32_t avoid_overlaping_touchscreen; // 1=Avoid Overlap in Portrait, 2=Avoid Overlap in Landscape, 3=Avoid Overlap in Both
@@ -1455,7 +1455,7 @@ bool se_load_state_common(se_save_state_t* save_state, const char* filename, uin
       memcpy(&(save_state->state), data+sizeof(se_emu_id), se_get_core_size());
       save_state->valid = 1; 
     }else{
-      // SkyEmu versions after the RetroAchievements merge move the location of the core structure
+      // Inherited versions after the RetroAchievements merge move the location of the core structure
       // which messes up bess indexing. This workaround corrects the BESS calculations so it works correctly. 
       const char * workaround_version_hashes[]={
         "311eeee4067cd12e15327b5af5db39ccecae70c6",
