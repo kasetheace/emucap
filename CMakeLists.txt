@@ -407,8 +407,6 @@ if(NOT RETRO_CORE_ONLY)
       endif()
   elseif(ANDROID)
       add_library(${PROJECT_NAME} SHARED ${CAPPYEMU_SRC})
-      # Preserve Android loader ABI until the Java package migration is complete.
-      set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME SkyEmu)
   else()
       add_executable(${PROJECT_NAME} ${CAPPYEMU_SRC})
   endif()
@@ -472,7 +470,7 @@ if(NOT RETRO_CORE_ONLY)
       set_target_properties(${PROJECT_NAME} PROPERTIES
           MACOSX_BUNDLE ON
           MACOSX_BUNDLE_BUNDLE_NAME ${PROJECT_NAME}
-          MACOSX_BUNDLE_BUNDLE_IDENTIFIER "com.sky.${PROJECT_NAME}")
+          MACOSX_BUNDLE_BUNDLE_IDENTIFIER "com.emucap.${PROJECT_NAME}")
   elseif(EMSCRIPTEN)
       add_custom_command(
           TARGET ${PROJECT_NAME} POST_BUILD
