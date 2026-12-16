@@ -1315,7 +1315,7 @@ const char *se_get_host_platform() {
 
 se_emu_id se_get_emu_id(){
   se_emu_id emu_id={0};
-  snprintf(emu_id.name,sizeof(emu_id.name),"SkyEmu (%s,%s)",se_get_host_platform(),se_get_host_arch());
+  snprintf(emu_id.name,sizeof(emu_id.name),"CappyEmu (%s,%s)",se_get_host_platform(),se_get_host_arch());
   strncpy(emu_id.build,GIT_COMMIT_HASH,sizeof(emu_id.build));
 
   emu_id.rcheevos_buffer_offset = offsetof(se_core_state_t,rc_buffer);
@@ -4520,7 +4520,7 @@ void se_boxed_image_triple_label(const char * first_label, const char* second_la
 #ifdef SE_PLATFORM_ANDROID
 #include <android/log.h>
 
-#define TAG "SkyEmu"
+#define TAG "CappyEmu"
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR,    TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,     TAG, __VA_ARGS__)
@@ -6019,7 +6019,7 @@ void se_draw_save_states(bool cloud){
       if(!cloud&&states[i].valid==2){
         igSetCursorScreenPos((ImVec2){screen_x+screen_w*0.5-15,screen_y+screen_h*0.5-15});
         se_button(ICON_FK_EXCLAMATION_TRIANGLE,(ImVec2){30,30});
-        se_tooltip("This save state came from an incompatible build. SkyEmu has attempted to recover it, but there may be issues");
+        se_tooltip("This save state came from an incompatible build. CappyEmu has attempted to recover it, but there may be issues");
       }
     }else{
       screen_h*=0.85;
@@ -6549,7 +6549,7 @@ void se_draw_menu_panel(){
   se_slider_float("##Color Correction",&gui_state.settings.color_correction,0,1.0,"Strength: %.2f");
   int color_correct = gui_state.settings.gba_color_correction_mode;
   se_text("GBA Color Correction Type");igSameLine(180,0);
-  se_combo_str("##ColorAlgorithm",&color_correct,"SkyEmu\0Higan\0",0);
+  se_combo_str("##ColorAlgorithm",&color_correct,"CappyEmu\0Higan\0",0);
   gui_state.settings.gba_color_correction_mode=color_correct;
   {
     bool b = gui_state.settings.ghosting;
@@ -6931,7 +6931,7 @@ uint8_t* se_hcs_callback(const char* cmd, const char** params, uint64_t* result_
     int off = 0;
     off+=snprintf(buffer+off,sizeof(buffer)-off,"{\n");
 
-    off+=snprintf(buffer+off,sizeof(buffer)-off,"  \"emulator\": \"SkyEmu (%s)\",\n",GIT_COMMIT_HASH);
+    off+=snprintf(buffer+off,sizeof(buffer)-off,"  \"emulator\": \"CappyEmu (%s)\",\n",GIT_COMMIT_HASH);
     off+=snprintf(buffer+off,sizeof(buffer)-off,"  \"run-mode\": ");
     switch(emu_state.run_mode){
       case SB_MODE_PAUSE: off+=snprintf(buffer+off,sizeof(buffer)-off,"\"PAUSE\",\n");break;
@@ -8777,7 +8777,7 @@ static bool se_reload_theme(){
   return false;
 }
 static void se_init(){
-  printf("SkyEmu %s\n",GIT_COMMIT_HASH);
+  printf("CappyEmu %s\n",GIT_COMMIT_HASH);
   stm_setup();
   se_load_settings();
   se_reset_cheats();
@@ -9026,7 +9026,7 @@ sapp_desc sokol_main(int argc, char* argv[]) {
       .frame_cb = frame,
       .cleanup_cb = cleanup,
       .event_cb = event,
-      .window_title = "SkyEmu",
+      .window_title = "CappyEmu",
       .width = width,
       .height = height,
       .enable_dragndrop = true,
