@@ -81,7 +81,7 @@
 #define SE_JOY_POS_MASK (1<<17)
 #define SE_JOY_NEG_MASK (1<<18)
 
-#define GBA_SKYEMU_CORRECTION 0 
+#define GBA_CAPPYEMU_CORRECTION 0 
 #define GBA_HIGAN_CORRECTION  1
 
 #define SE_FIELD_INDENT 125
@@ -618,7 +618,7 @@ const char* se_get_pref_path(){
   return "/offline/";
 #elif defined(USE_SDL)
   static const char* cached_pref_path=NULL;
-  if(cached_pref_path==NULL)cached_pref_path=SDL_GetPrefPath("Sky","SkyEmu");
+  if(cached_pref_path==NULL)cached_pref_path=SDL_GetPrefPath("EmuCap","CappyEmu");
   return cached_pref_path;
 #elif defined(SE_PLATFORM_ANDROID)
   ANativeActivity* activity =(ANativeActivity*)sapp_android_get_native_activity();
@@ -671,7 +671,7 @@ char* se_replace_fake_path(char * new_path){
     const char* base, *filename, *ext; 
     sb_breakup_path(new_path,&base, &filename,&ext);
     char* new_base = "/fakepath/";
-    if(gui_state.ui_type==SE_UI_ANDROID)new_base = "/storage/emulated/0/Android/data/com.sky.SkyEmu/";
+    if(gui_state.ui_type==SE_UI_ANDROID)new_base = "/storage/emulated/0/Android/data/com.kasetheace.emucap/";
     snprintf(fake_path,sizeof(fake_path),"%s%s.%s",new_base,filename,ext);
     new_path = fake_path; 
   }
@@ -7740,7 +7740,7 @@ void se_load_settings(){
     if(gui_state.settings.custom_font_scale>2.0)gui_state.settings.custom_font_scale=1.0;
     if(gui_state.settings.touch_controls_scale<0.1)gui_state.settings.touch_controls_scale=1.0;
     if(gui_state.settings.touch_controls_opacity<0||gui_state.settings.touch_controls_opacity>1.0)gui_state.settings.touch_controls_opacity=0.5;
-    if(gui_state.settings.gba_color_correction_mode> GBA_HIGAN_CORRECTION)gui_state.settings.gba_color_correction_mode=GBA_SKYEMU_CORRECTION;
+    if(gui_state.settings.gba_color_correction_mode> GBA_HIGAN_CORRECTION)gui_state.settings.gba_color_correction_mode=GBA_CAPPYEMU_CORRECTION;
     gui_state.last_saved_settings=gui_state.settings;
     se_reload_theme();
   }
@@ -8975,13 +8975,13 @@ static void headless_mode(){
 }
 
 #ifdef SE_PLATFORM_ANDROID
-void Java_com_sky_SkyEmu_EnhancedNativeActivity_se_1android_1load_1rom(JNIEnv *env, jobject thiz, jstring filePath) {
+void Java_com_emucap_cappyemu_EnhancedNativeActivity_se_1android_1load_1rom(JNIEnv *env, jobject thiz, jstring filePath) {
     const char *nativeFilePath = (*env)->GetStringUTFChars(env, filePath, 0);
     gui_state.ran_from_launcher=true;
     se_load_rom(nativeFilePath);
     (*env)->ReleaseStringUTFChars(env, filePath, nativeFilePath);
 }
-void Java_com_sky_SkyEmu_EnhancedNativeActivity_se_1android_1load_1file(JNIEnv *env, jobject thiz, jstring filePath) {
+void Java_com_emucap_cappyemu_EnhancedNativeActivity_se_1android_1load_1file(JNIEnv *env, jobject thiz, jstring filePath) {
   const char *nativeFilePath = (*env)->GetStringUTFChars(env, filePath, 0);
   se_file_browser_accept(nativeFilePath);
   (*env)->ReleaseStringUTFChars(env, filePath, nativeFilePath);
