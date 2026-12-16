@@ -1,4 +1,4 @@
-package com.sky.SkyEmu;
+package com.emucap.cappyemu;
 
 
 import static android.view.InputDevice.SOURCE_GAMEPAD;
@@ -51,7 +51,7 @@ public class EnhancedNativeActivity extends NativeActivity {
     final static int APP_STORAGE_ACCESS_REQUEST_CODE = 501; // Any value
     final static int STORAGE_PERMISSION_CODE = 501; // Any value
     final static int FILE_PICKER_REQUEST_CODE = 123;
-    final static String TAG="SkyEmu"; // Any value
+    final static String TAG="CappyEmu"; // Any value
     public Rect visibleRect;
     public EditText invisibleEditText;
     public View mRootView;
@@ -65,7 +65,7 @@ public class EnhancedNativeActivity extends NativeActivity {
     private File emucapLastTrace;
 
     static {
-        System.loadLibrary("SkyEmu");
+        System.loadLibrary("CappyEmu");
     }
     public void requestPermissions() {
     }
@@ -278,8 +278,8 @@ public class EnhancedNativeActivity extends NativeActivity {
                         int ax = range.getAxis();
                         float v = event.getAxisValue(ax,i);
                         int int_val = (int)(v*32767.);
-                        int skyemu_event = 0x10000000|(ax<<16)|(int_val&0xffff);
-                        keyboardEvents.add(skyemu_event);
+                        int cappyemu_event = 0x10000000|(ax<<16)|(int_val&0xffff);
+                        keyboardEvents.add(cappyemu_event);
                     }
                 }
                 // If the event is not the back button press, let it propagate as usual
@@ -309,7 +309,7 @@ public class EnhancedNativeActivity extends NativeActivity {
         }
         emucapAddOverlay();
     }
-    /* Optional in-game tracing overlay. It does not affect normal SkyEmu input. */
+    /* Optional in-game tracing overlay. It does not affect normal CappyEmu input. */
     private native boolean emucapStartTrace();
     private native boolean emucapStopTrace(String absolutePath);
 
@@ -457,9 +457,9 @@ public class EnhancedNativeActivity extends NativeActivity {
         int gamepad_keycode = event.getKeyCode()&0xffff;
 
         if((event.getSource() & SOURCE_JOYSTICK)!=SOURCE_JOYSTICK){
-            int skyemu_event = gamepad_keycode | 0x20000000;
-            if(event.getAction()==ACTION_DOWN)skyemu_event|=(1<<16);
-            keyboardEvents.add(skyemu_event);
+            int cappyemu_event = gamepad_keycode | 0x20000000;
+            if(event.getAction()==ACTION_DOWN)cappyemu_event|=(1<<16);
+            keyboardEvents.add(cappyemu_event);
             if((event.getSource() & SOURCE_GAMEPAD)==SOURCE_GAMEPAD)return true;
         }
         // If the event is not the back button press, let it propagate as usual
@@ -473,9 +473,9 @@ public class EnhancedNativeActivity extends NativeActivity {
         int gamepad_keycode = event.getKeyCode()&0xffff;
 
         if((event.getSource() & SOURCE_JOYSTICK)!=SOURCE_JOYSTICK){
-            int skyemu_event = gamepad_keycode | 0x20000000;
-            if(event.getAction()==ACTION_DOWN)skyemu_event|=(1<<16);
-            keyboardEvents.add(skyemu_event);
+            int cappyemu_event = gamepad_keycode | 0x20000000;
+            if(event.getAction()==ACTION_DOWN)cappyemu_event|=(1<<16);
+            keyboardEvents.add(cappyemu_event);
             if((event.getSource() & SOURCE_GAMEPAD)==SOURCE_GAMEPAD)return true;
         }
         // If the event is not the back button press, let it propagate as usual
@@ -484,7 +484,7 @@ public class EnhancedNativeActivity extends NativeActivity {
     public void loadURI(Uri selectedFileUri, boolean is_rom){
         String filename = getFileName(selectedFileUri);
         File file = new File(selectedFileUri.getPath());//create path from uri
-        Log.i("SkyEmu", "Selected file path: " + filename);
+        Log.i("CappyEmu", "Selected file path: " + filename);
 
         if (selectedFileUri != null) {
             // Get the original file's path using its URI
@@ -496,7 +496,7 @@ public class EnhancedNativeActivity extends NativeActivity {
                 String copiedFilePath = copiedFile.getAbsolutePath();
                 if(is_rom)se_android_load_rom(copiedFilePath);
                 se_android_load_file(copiedFilePath);
-                Log.i("SkyEmu", "Copied file path: " + copiedFilePath);
+                Log.i("CappyEmu", "Copied file path: " + copiedFilePath);
             }
         }
     }
