@@ -151,12 +151,12 @@ void opts_initialize() {
   };
 
   unsigned local;
-  int skyemu_local = -1;
+  int cappyemu_local = -1;
   env_cb(RETRO_ENVIRONMENT_GET_LANGUAGE, &local);
   for (int s = 0; s < sizeof support / sizeof *support; ++s) {
     unsigned l = support[s].sky_emu_language;
     if (support[s].retro_language == local) {
-      skyemu_local = l;
+      cappyemu_local = l;
     }
     se_set_language(l);
 
@@ -186,7 +186,7 @@ void opts_initialize() {
 
   static struct retro_core_options_v2_intl opts;
   opts.us = &opts_langs[SE_LANG_ENGLISH];
-  opts.local = skyemu_local >= 0 ? &opts_langs[skyemu_local] : NULL;
+  opts.local = cappyemu_local >= 0 ? &opts_langs[cappyemu_local] : NULL;
 
   env_cb(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL, &opts);
 }
@@ -224,7 +224,7 @@ bool se_load_bios_file(const char* name, const char* base_path, const char* file
   env_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &syspath);
   if (!syspath) return false;
   char bios_path[4096];
-  int written = snprintf(bios_path, sizeof bios_path, "%s/SkyEmu/%s", syspath, file_name);
+  int written = snprintf(bios_path, sizeof bios_path, "%s/CappyEmu/%s", syspath, file_name);
   if (written >= sizeof bios_path) {
     log_cb(RETRO_LOG_WARN, "path to bios exceeded %d characters", sizeof bios_path);
     return false;
@@ -897,7 +897,7 @@ void retro_init(void) {}
 void retro_deinit(void) {}
 
 void retro_get_system_info(struct retro_system_info* info){
-    info->library_name = "SkyEmu";
+    info->library_name = "CappyEmu";
     info->library_version = GIT_COMMIT_HASH;
     info->block_extract = false;
     info->need_fullpath = false;
@@ -914,7 +914,7 @@ void retro_get_system_av_info(struct retro_system_av_info* info) {
 }
 
 void retro_set_controller_port_device(unsigned port, unsigned device) {
-  // TODO: confirm skyemu does not need this.
+  // TODO: confirm cappyemu does not need this.
   log_cb(RETRO_LOG_WARN, "ignoring controller port device: port: %u, device: %u\n", port, device);
 }
 
