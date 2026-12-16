@@ -407,6 +407,8 @@ if(NOT RETRO_CORE_ONLY)
       endif()
   elseif(ANDROID)
       add_library(${PROJECT_NAME} SHARED ${CAPPYEMU_SRC})
+      # Preserve Android loader ABI until the Java package migration is complete.
+      set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME SkyEmu)
   else()
       add_executable(${PROJECT_NAME} ${CAPPYEMU_SRC})
   endif()
