@@ -1,30 +1,43 @@
 name: Build Android
-on: [push,pull_request]
+on: [push, pull_request]
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Checkout 🛎️
-        uses: actions/checkout@v2.3.1 
-      - name: Setup Ninja 
-        uses: seanmiddleditch/gha-setup-ninja@master
-      - name: Setup Java
-        uses: actions/setup-java@v3
+      - uses: actions/checkout@v4
+      - uses: seanmiddleditch/gha-setup-ninja@master
+      - uses: actions/setup-java@v3
         with:
-          distribution: 'temurin' # See 'Supported distributions' for available options
+          distribution: temurin
           java-version: '17'
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-      - name: Build Release apk
+      - uses: android-actions/setup-android@v4
+      - name: Restore persistent release key
+        env:
+          KEY: ${{ secrets.EMUCAP_KEYSTORE_BASE64 }}
         run: |
-          cd tools/android_project/
+          if [ -n "$KEY" ]; then
+            printf '%s' "$KEY" | base64 --decode > "$RUNNER_TEMP/emucap.jks"
+            chmod 600 "$RUNNER_TEMP/emucap.jks"
+            echo "EMUCAP_KEYSTORE_PATH=$RUNNER_TEMP/emucap.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Build APK
+        env:
+          EMUCAP_KEYSTORE_PASSWORD: ${{ secrets.EMUCAP_KEYSTORE_PASSWORD }}
+          EMUCAP_KEY_ALIAS: ${{ secrets.EMUCAP_KEY_ALIAS }}
+          EMUCAP_KEY_PASSWORD: ${{ secrets.EMUCAP_KEY_PASSWORD }}
+        run: |
+          cd tools/android_project
           ./gradlew assembleRelease
-          ls app/build/outputs/apk/release/
-      - name: GH Release 🚀
-        # You may pin to the exact commit or the version.
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-           name: AndroidRelease
-           path: tools/android_project/app/build/outputs/apk/release/com.sky.SkyEmu-*-release.apk
-        
- 
+          name: AndroidRelease
+          path: tools/android_project/app/build/outputs/apk/release/*.apk
+      - name: Publish signed tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -n "$EMUCAP_KEYSTORE_PATH"
+          gh release create "$GITHUB_REF_NAME" tools/android_project/app/build/outputs/apk/release/*-release.apk --generate-notes

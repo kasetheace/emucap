@@ -81,7 +81,7 @@
 #define SE_JOY_POS_MASK (1<<17)
 #define SE_JOY_NEG_MASK (1<<18)
 
-#define GBA_SKYEMU_CORRECTION 0 
+#define GBA_CAPPYEMU_CORRECTION 0 
 #define GBA_HIGAN_CORRECTION  1
 
 #define SE_FIELD_INDENT 125
@@ -191,7 +191,7 @@ typedef struct{
   uint32_t touch_controls_show_turbo; 
   uint32_t save_to_path;
   uint32_t force_dmg_mode; 
-  uint32_t gba_color_correction_mode; // 0 = SkyEmu, 1 = Higan
+  uint32_t gba_color_correction_mode; // 0 = CappyEmu, 1 = Higan
   uint32_t http_control_server_port; 
   uint32_t http_control_server_enable;
   uint32_t avoid_overlaping_touchscreen; // 1=Avoid Overlap in Portrait, 2=Avoid Overlap in Landscape, 3=Avoid Overlap in Both
@@ -618,7 +618,7 @@ const char* se_get_pref_path(){
   return "/offline/";
 #elif defined(USE_SDL)
   static const char* cached_pref_path=NULL;
-  if(cached_pref_path==NULL)cached_pref_path=SDL_GetPrefPath("Sky","SkyEmu");
+  if(cached_pref_path==NULL)cached_pref_path=SDL_GetPrefPath("EmuCap","CappyEmu");
   return cached_pref_path;
 #elif defined(SE_PLATFORM_ANDROID)
   ANativeActivity* activity =(ANativeActivity*)sapp_android_get_native_activity();
@@ -671,7 +671,7 @@ char* se_replace_fake_path(char * new_path){
     const char* base, *filename, *ext; 
     sb_breakup_path(new_path,&base, &filename,&ext);
     char* new_base = "/fakepath/";
-    if(gui_state.ui_type==SE_UI_ANDROID)new_base = "/storage/emulated/0/Android/data/com.sky.SkyEmu/";
+    if(gui_state.ui_type==SE_UI_ANDROID)new_base = "/storage/emulated/0/Android/data/com.kasetheace.emucap/";
     snprintf(fake_path,sizeof(fake_path),"%s%s.%s",new_base,filename,ext);
     new_path = fake_path; 
   }
@@ -1315,7 +1315,7 @@ const char *se_get_host_platform() {
 
 se_emu_id se_get_emu_id(){
   se_emu_id emu_id={0};
-  snprintf(emu_id.name,sizeof(emu_id.name),"SkyEmu (%s,%s)",se_get_host_platform(),se_get_host_arch());
+  snprintf(emu_id.name,sizeof(emu_id.name),"CappyEmu (%s,%s)",se_get_host_platform(),se_get_host_arch());
   strncpy(emu_id.build,GIT_COMMIT_HASH,sizeof(emu_id.build));
 
   emu_id.rcheevos_buffer_offset = offsetof(se_core_state_t,rc_buffer);
@@ -1455,7 +1455,7 @@ bool se_load_state_common(se_save_state_t* save_state, const char* filename, uin
       memcpy(&(save_state->state), data+sizeof(se_emu_id), se_get_core_size());
       save_state->valid = 1; 
     }else{
-      // SkyEmu versions after the RetroAchievements merge move the location of the core structure
+      // Inherited versions after the RetroAchievements merge move the location of the core structure
       // which messes up bess indexing. This workaround corrects the BESS calculations so it works correctly. 
       const char * workaround_version_hashes[]={
         "311eeee4067cd12e15327b5af5db39ccecae70c6",
@@ -4520,7 +4520,7 @@ void se_boxed_image_triple_label(const char * first_label, const char* second_la
 #ifdef SE_PLATFORM_ANDROID
 #include <android/log.h>
 
-#define TAG "SkyEmu"
+#define TAG "CappyEmu"
 
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR,    TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN,     TAG, __VA_ARGS__)
@@ -6019,7 +6019,7 @@ void se_draw_save_states(bool cloud){
       if(!cloud&&states[i].valid==2){
         igSetCursorScreenPos((ImVec2){screen_x+screen_w*0.5-15,screen_y+screen_h*0.5-15});
         se_button(ICON_FK_EXCLAMATION_TRIANGLE,(ImVec2){30,30});
-        se_tooltip("This save state came from an incompatible build. SkyEmu has attempted to recover it, but there may be issues");
+        se_tooltip("This save state came from an incompatible build. CappyEmu has attempted to recover it, but there may be issues");
       }
     }else{
       screen_h*=0.85;
@@ -6549,7 +6549,7 @@ void se_draw_menu_panel(){
   se_slider_float("##Color Correction",&gui_state.settings.color_correction,0,1.0,"Strength: %.2f");
   int color_correct = gui_state.settings.gba_color_correction_mode;
   se_text("GBA Color Correction Type");igSameLine(180,0);
-  se_combo_str("##ColorAlgorithm",&color_correct,"SkyEmu\0Higan\0",0);
+  se_combo_str("##ColorAlgorithm",&color_correct,"CappyEmu\0Higan\0",0);
   gui_state.settings.gba_color_correction_mode=color_correct;
   {
     bool b = gui_state.settings.ghosting;
@@ -6931,7 +6931,7 @@ uint8_t* se_hcs_callback(const char* cmd, const char** params, uint64_t* result_
     int off = 0;
     off+=snprintf(buffer+off,sizeof(buffer)-off,"{\n");
 
-    off+=snprintf(buffer+off,sizeof(buffer)-off,"  \"emulator\": \"SkyEmu (%s)\",\n",GIT_COMMIT_HASH);
+    off+=snprintf(buffer+off,sizeof(buffer)-off,"  \"emulator\": \"CappyEmu (%s)\",\n",GIT_COMMIT_HASH);
     off+=snprintf(buffer+off,sizeof(buffer)-off,"  \"run-mode\": ");
     switch(emu_state.run_mode){
       case SB_MODE_PAUSE: off+=snprintf(buffer+off,sizeof(buffer)-off,"\"PAUSE\",\n");break;
@@ -7740,7 +7740,7 @@ void se_load_settings(){
     if(gui_state.settings.custom_font_scale>2.0)gui_state.settings.custom_font_scale=1.0;
     if(gui_state.settings.touch_controls_scale<0.1)gui_state.settings.touch_controls_scale=1.0;
     if(gui_state.settings.touch_controls_opacity<0||gui_state.settings.touch_controls_opacity>1.0)gui_state.settings.touch_controls_opacity=0.5;
-    if(gui_state.settings.gba_color_correction_mode> GBA_HIGAN_CORRECTION)gui_state.settings.gba_color_correction_mode=GBA_SKYEMU_CORRECTION;
+    if(gui_state.settings.gba_color_correction_mode> GBA_HIGAN_CORRECTION)gui_state.settings.gba_color_correction_mode=GBA_CAPPYEMU_CORRECTION;
     gui_state.last_saved_settings=gui_state.settings;
     se_reload_theme();
   }
@@ -8777,7 +8777,7 @@ static bool se_reload_theme(){
   return false;
 }
 static void se_init(){
-  printf("SkyEmu %s\n",GIT_COMMIT_HASH);
+  printf("CappyEmu %s\n",GIT_COMMIT_HASH);
   stm_setup();
   se_load_settings();
   se_reset_cheats();
@@ -8975,13 +8975,13 @@ static void headless_mode(){
 }
 
 #ifdef SE_PLATFORM_ANDROID
-void Java_com_sky_SkyEmu_EnhancedNativeActivity_se_1android_1load_1rom(JNIEnv *env, jobject thiz, jstring filePath) {
+void Java_com_emucap_cappyemu_EnhancedNativeActivity_se_1android_1load_1rom(JNIEnv *env, jobject thiz, jstring filePath) {
     const char *nativeFilePath = (*env)->GetStringUTFChars(env, filePath, 0);
     gui_state.ran_from_launcher=true;
     se_load_rom(nativeFilePath);
     (*env)->ReleaseStringUTFChars(env, filePath, nativeFilePath);
 }
-void Java_com_sky_SkyEmu_EnhancedNativeActivity_se_1android_1load_1file(JNIEnv *env, jobject thiz, jstring filePath) {
+void Java_com_emucap_cappyemu_EnhancedNativeActivity_se_1android_1load_1file(JNIEnv *env, jobject thiz, jstring filePath) {
   const char *nativeFilePath = (*env)->GetStringUTFChars(env, filePath, 0);
   se_file_browser_accept(nativeFilePath);
   (*env)->ReleaseStringUTFChars(env, filePath, nativeFilePath);
@@ -9026,7 +9026,7 @@ sapp_desc sokol_main(int argc, char* argv[]) {
       .frame_cb = frame,
       .cleanup_cb = cleanup,
       .event_cb = event,
-      .window_title = "SkyEmu",
+      .window_title = "CappyEmu",
       .width = width,
       .height = height,
       .enable_dragndrop = true,

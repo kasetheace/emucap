@@ -204,7 +204,7 @@ void emucap_trace_on_frame(const uint8_t *rom, uint32_t rom_size,
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject obj) {
+Java_com_emucap_cappyemu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject obj) {
     (void)env; (void)obj;
     if (atomic_load_explicit(&recording, memory_order_acquire)) return JNI_FALSE;
     trace_quiesce();
@@ -225,7 +225,7 @@ Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStartTrace(JNIEnv *env, jobject
 
 /* JSON is generated off the emulator thread, after writes have stopped. */
 JNIEXPORT jboolean JNICALL
-Java_com_sky_SkyEmu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject obj, jstring filename) {
+Java_com_emucap_cappyemu_EnhancedNativeActivity_emucapStopTrace(JNIEnv *env, jobject obj, jstring filename) {
     (void)obj;
     trace_quiesce();
     if (!filename) return JNI_FALSE;

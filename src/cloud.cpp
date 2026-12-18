@@ -596,8 +596,8 @@ void google_cloud_drive_init(cloud_drive_t* drive)
 
         if (!folders_exist)
         {
-            google_cloud_drive_mkdir(drive, "SkyEmu", "", [](cloud_drive_t* drive) {
-                google_cloud_drive_mkdir(drive, "save_states", "SkyEmu", [](cloud_drive_t* drive) {
+            google_cloud_drive_mkdir(drive, "CappyEmu", "", [](cloud_drive_t* drive) {
+                google_cloud_drive_mkdir(drive, "save_states", "CappyEmu", [](cloud_drive_t* drive) {
                             google_cloud_drive_get_files(
                                 drive, [](cloud_drive_t* drive) {
                                     google_get_user_data(drive);
@@ -689,7 +689,7 @@ void cloud_drive_authenticate(cloud_drive_t* drive)
                 }, false);
 
             #ifdef SE_PLATFORM_ANDROID
-            res.set_redirect("skyemu://oauth");
+            res.set_redirect("cappyemu://oauth");
             #endif
             #ifdef SE_PLATFORM_IOS
             se_ios_close_modal();

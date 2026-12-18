@@ -1,5 +1,5 @@
-#ifndef SKYEMU_SHARED
-#define SKYEMU_SHARED
+#ifndef CAPPYEMU_SHARED
+#define CAPPYEMU_SHARED
 
 #include<stdint.h>
 #include<stdbool.h>
